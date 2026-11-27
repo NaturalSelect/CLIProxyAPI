@@ -437,6 +437,55 @@ func (e *AntigravityExecutor) buildAntigravityUpstreamHTTPRequest(
 	return httpReq, nil
 }
 
+// NOTE: Resends the plain request once when upstream rejects the gzip encoding with 400 or 415.
+func (e *AntigravityExecutor) sendAntigravityRequest(client *http.Client, req *http.Request) (*http.Response, error) {
+	gzipReq := e.gzipAntigravityRequest(req)
+	if gzipReq == nil {
+		return client.Do(req)
+	}
+	resp, errDo := client.Do(gzipReq)
+	if errDo != nil || (resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusUnsupportedMediaType) {
+		return resp, errDo
+	}
+	// NOTE: Drain the rejection so the keep-alive connection stays reusable.
+	if _, errDrain := io.Copy(io.Discard, io.LimitReader(resp.Body, antigravityMaxErrorBodyBytes)); errDrain != nil {
+		log.Debugf("antigravity executor: drain gzip rejection body error: %v", errDrain)
+	}
+	if errClose := resp.Body.Close(); errClose != nil {
+		log.Errorf("antigravity executor: close gzip rejection body error: %v", errClose)
+	}
+	return client.Do(req)
+}
+
+// NOTE: Runs after payload finalization, so only transport framing changes; returns nil when the body stays plain.
+func (e *AntigravityExecutor) gzipAntigravityRequest(req *http.Request) *http.Request {
+	if e.cfg == nil || !e.cfg.Antigravity.UpstreamRequestCompression || req.GetBody == nil ||
+		req.ContentLength < int64(e.cfg.Antigravity.RequestCompressionMinBytes()) {
+		return nil
+	}
+	body, errBody := req.GetBody()
+	if errBody != nil {
+		return nil
+	}
+	plain, errRead := io.ReadAll(body)
+	if errClose := body.Close(); errClose != nil {
+		log.Errorf("antigravity executor: close request body copy error: %v", errClose)
+	}
+	if errRead != nil {
+		return nil
+	}
+	compressed, ok := helps.GzipAntigravityRequestBody(plain)
+	if !ok {
+		return nil
+	}
+	gzipReq, errClone := helps.CloneAntigravityAttemptRequest(req.Context(), req, compressed)
+	if errClone != nil {
+		return nil
+	}
+	gzipReq.Header.Set("Content-Encoding", "gzip")
+	return gzipReq
+}
+
 // validateAntigravityUpstreamProjectDoc rejects a placeholder reintroduced by
 // payload rules without changing the finalized payload or inspecting instance data.
 func validateAntigravityUpstreamProjectDoc(doc *ojson.Doc) error {

@@ -2711,7 +2711,7 @@ func antigravityWait(ctx context.Context, wait time.Duration) error {
 func (e *AntigravityExecutor) doAntigravityRequest(ctx context.Context, client *http.Client, auth *cliproxyauth.Auth, httpReq *http.Request, modelName string) (*http.Response, error) {
 	rounds := antigravityUnsupportedLocationRetryRounds(auth, e.cfg)
 	for attempt := 0; ; attempt++ {
-		httpResp, errDo := client.Do(httpReq)
+		httpResp, errDo := e.sendAntigravityRequest(client, httpReq)
 		if errDo != nil || httpResp.StatusCode != http.StatusBadRequest || attempt >= rounds {
 			return httpResp, errDo
 		}
