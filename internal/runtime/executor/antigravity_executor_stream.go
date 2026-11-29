@@ -256,7 +256,7 @@ func (e *AntigravityExecutor) ExecuteStream(ctx context.Context, auth *cliproxya
 		helps.RecordAPIResponseMetadata(ctx, e.cfg, httpResp.StatusCode, httpResp.Header.Clone())
 		break
 	}
-	if len(replayRequestPayload) == 0 {
+	if len(replayRequestPayload) == 0 && replayScope.valid() {
 		replayRequestPayload = canonicalTranslated
 	}
 	sigOwnershipScope := antigravitySignatureOwnershipScope(auth)
