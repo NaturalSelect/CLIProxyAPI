@@ -1751,6 +1751,9 @@ func (m *Manager) closestCooldownWaitWithAttemptedForRequest(ctx context.Context
 		if auth == nil || auth.Disabled || auth.Status == StatusDisabled {
 			continue
 		}
+		if isAuthRefusedForRequestRetry(ctx, auth.ID) {
+			continue
+		}
 		if pinnedAuthID != "" && auth.ID != pinnedAuthID {
 			continue
 		}
@@ -1853,6 +1856,9 @@ func (m *Manager) retryAllowedForRequest(ctx context.Context, attempt int, provi
 		if auth == nil || auth.Disabled || auth.Status == StatusDisabled {
 			continue
 		}
+		if isAuthRefusedForRequestRetry(ctx, auth.ID) {
+			continue
+		}
 		if pinnedAuthID != "" && auth.ID != pinnedAuthID {
 			continue
 		}
@@ -1925,6 +1931,9 @@ func (m *Manager) shouldRetryAfterErrorWithAttempted(ctx context.Context, opts c
 			return 0, true
 		}
 		if retryAfter := retryAfterFromError(err); retryAfter != nil {
+			if isAntigravityRetryDelayCeilingExceeded(attemptProviderFromError(err), retryAfter) {
+				return 0, false
+			}
 			if *retryAfter < 0 || (*retryAfter > 0 && (maxWait <= 0 || *retryAfter > maxWait)) {
 				return 0, false
 			}
@@ -1939,6 +1948,9 @@ func (m *Manager) shouldRetryAfterErrorWithAttempted(ctx context.Context, opts c
 			return 0, false
 		}
 		retryAfter := retryAfterFromError(err)
+		if isAntigravityRetryDelayCeilingExceeded(attemptProviderFromError(err), retryAfter) {
+			return 0, false
+		}
 		if retryAfter == nil || *retryAfter <= 0 || (maxWait <= 0 || *retryAfter > maxWait) {
 			return 0, false
 		}

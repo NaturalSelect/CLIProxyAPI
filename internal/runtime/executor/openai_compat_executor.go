@@ -1479,21 +1479,25 @@ func openAICompatStreamDataError(payload []byte, eventName string) (statusErr, b
 }
 
 type statusErr struct {
-	code               int
-	msg                string
-	cause              error
-	retryAfter         *time.Duration
-	headers            http.Header
-	requestScoped      bool
-	requestStop        bool
-	credentialScoped   bool
-	streamTruncated    bool
-	transientRateLimit bool
-	transientTransport bool
-	tosViolation       bool
-	tosPoolPaused      bool
-	tosAppealURL       string
-	tosAppealURLText   string
+	code                         int
+	msg                          string
+	cause                        error
+	retryAfter                   *time.Duration
+	headers                      http.Header
+	requestScoped                bool
+	requestStop                  bool
+	credentialScoped             bool
+	unauthorizedRefreshAttempted bool
+	alternateTokenUnauthorized   bool
+	unclassifiedUnauthorized     bool
+	terminalUnauthorized         bool
+	streamTruncated              bool
+	transientRateLimit           bool
+	transientTransport           bool
+	tosViolation                 bool
+	tosPoolPaused                bool
+	tosAppealURL                 string
+	tosAppealURLText             string
 	// diagnostic is a content-free detail for logs only; it never reaches clients.
 	diagnostic string
 }
@@ -1526,6 +1530,11 @@ func (e statusErr) IsRequestScoped() bool { return e.requestScoped }
 func (e statusErr) IsRequestStop() bool { return e.requestStop }
 
 func (e statusErr) IsCredentialScoped() bool { return e.credentialScoped }
+
+func (e statusErr) IsUnauthorizedRefreshAttempted() bool { return e.unauthorizedRefreshAttempted }
+func (e statusErr) IsAlternateTokenUnauthorized() bool   { return e.alternateTokenUnauthorized }
+func (e statusErr) IsUnclassifiedUnauthorized() bool     { return e.unclassifiedUnauthorized }
+func (e statusErr) IsTerminalUnauthorized() bool         { return e.terminalUnauthorized }
 
 // LogDiagnostic lets upstream failure logs explain a sanitized client message.
 func (e statusErr) LogDiagnostic() string { return e.diagnostic }
