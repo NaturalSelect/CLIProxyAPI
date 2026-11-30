@@ -1495,6 +1495,7 @@ type statusErr struct {
 	transientRateLimit           bool
 	transientTransport           bool
 	tosViolation                 bool
+	validationRequired           bool
 	tosPoolPaused                bool
 	tosAppealURL                 string
 	tosAppealURLText             string
@@ -1575,6 +1576,9 @@ func (e statusErr) TOSAppealMetadata() map[string]string {
 func (e statusErr) ErrorCode() string {
 	if e.tosViolation {
 		return "tos_violation"
+	}
+	if e.validationRequired {
+		return "validation_required"
 	}
 	if e.tosPoolPaused {
 		return cliproxyauth.ErrorCodeAntigravityTOSPoolPaused

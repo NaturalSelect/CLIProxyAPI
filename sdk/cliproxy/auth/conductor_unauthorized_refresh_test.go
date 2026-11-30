@@ -1931,3 +1931,32 @@ func TestManager_ForceRefreshAuth_SignInRequiredDoesNotReadmitDeadCredential_Iss
 			afterUpdSIWC.Unavailable, afterUpdSIWC.Status, afterUpdSIWC.RequiresSignIn)
 	}
 }
+
+func TestSanitizeRenewalMessageRedactsBareGoogleTokensAPIKeysAndPLT(t *testing.T) {
+	raw := "refresh failed ya29.a0AfB_bareAccess99 1//0gBareRefresh_88 sk-proj-0123456789abcdef0000 ?plt=SECRET_PLT_42"
+	got := SanitizeRenewalMessage(raw)
+	for _, leaked := range []string{
+		"ya29.a0AfB_bareAccess99",
+		"1//0gBareRefresh_88",
+		"sk-proj-0123456789abcdef0000",
+		"SECRET_PLT_42",
+	} {
+		if strings.Contains(got, leaked) {
+			t.Fatalf("SanitizeRenewalMessage() leaked %q in %q", leaked, got)
+		}
+	}
+
+	for _, sample := range []string{
+		"appeal denied: plt=PRIVATE_VALUE",
+		"plt=PRIVATE_VALUE",
+	} {
+		gotPatterns := redactRenewalPatterns(sample)
+		if strings.Contains(gotPatterns, "PRIVATE_VALUE") || strings.Contains(gotPatterns, "[redacted]]") {
+			t.Fatalf("redactRenewalPatterns(%q) = %q, want clean plt=[redacted]", sample, gotPatterns)
+		}
+		gotSanitized := SanitizeRenewalMessage(sample)
+		if strings.Contains(gotSanitized, "PRIVATE_VALUE") || strings.Contains(gotSanitized, "[redacted]]") {
+			t.Fatalf("SanitizeRenewalMessage(%q) = %q, want clean plt=[redacted]", sample, gotSanitized)
+		}
+	}
+}
