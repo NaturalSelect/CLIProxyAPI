@@ -2641,7 +2641,7 @@ func (s *SessionAffinitySelector) pickLCP(ctx context.Context, provider, model s
 			return picked, true, errPick
 		}
 
-		if !match.IsFork && s.rebindOnNever {
+		if !match.IsFork && s.rebindOnNever && match.AuthID != "" {
 			if bindRes, boundOK := s.matcher.BindFingerprintsWithSessionIDIfNotReleased(matchedNamespace, fingerprints, tailFingerprints, envDigest, minPrefixLength, match.AuthID, match.SessionID, startGen); boundOK && bindRes.SessionID != "" {
 				opts.Metadata[cliproxyexecutor.LCPAffinitySessionIDMetadataKey] = bindRes.SessionID
 				opts.Metadata[cliproxyexecutor.CanonicalSessionIDMetadataKey] = bindRes.SessionID
@@ -2681,8 +2681,10 @@ func (s *SessionAffinitySelector) pickLCP(ctx context.Context, provider, model s
 		}
 		if match.AuthID != "" {
 			failedOverFromAuthID = match.AuthID
+		} else if match.PreviousAuthID != "" {
+			failedOverFromAuthID = match.PreviousAuthID
 		}
-		if !match.IsFork && s.shouldPreserveBindingWhenUnavailable(ctx, availabilityCandidates, model, opts, match.AuthID, now) {
+		if !match.IsFork && match.AuthID != "" && s.shouldPreserveBindingWhenUnavailable(ctx, availabilityCandidates, model, opts, match.AuthID, now) {
 			preservedAuthID = match.AuthID
 		}
 	}
@@ -2858,6 +2860,9 @@ func setLCPAccessGeneration(metadata map[string]any, mirror bool, generation uin
 }
 
 func preferAntigravityLCPMatch(baseMatch, agMatch cliproxysession.MerklePrefixMatch) bool {
+	if (agMatch.AuthID != "") != (baseMatch.AuthID != "") {
+		return agMatch.AuthID != ""
+	}
 	if agMatch.PrefixLength != baseMatch.PrefixLength {
 		return agMatch.PrefixLength > baseMatch.PrefixLength
 	}
@@ -3363,7 +3368,7 @@ func (s *SessionAffinitySelector) OnResult(res Result) {
 						if !s.matcher.RemoveFingerprintsBefore(target.namespace, fingerprints, res.AuthID, target.generation) && res.Options.Metadata != nil {
 							isFork, _ := res.Options.Metadata[cliproxyexecutor.IsForkMetadataKey].(bool)
 							if !isFork && lcpSessionID != "" {
-								s.matcher.RemoveSessionBefore(target.namespace, lcpSessionID, res.AuthID, target.generation)
+								s.matcher.UnbindSessionBefore(target.namespace, lcpSessionID, res.AuthID, target.generation)
 							}
 						}
 					}
