@@ -64,9 +64,9 @@ const (
 // Claude Code 2.1.321 moved thinking-token-count behind advisor-tool, so only
 // legacyWire baselines still emit it from this list, see claudeCodeCLIBetas.
 //
-// redact-thinking-2026-02-12 belongs here because cloaked requests always claim
-// cc_entrypoint=cli; the "sdk-cli" entrypoint omits it. It is still dropped for
-// requests that carry thinking.display, see claudeThinkingDisplaySet.
+// redact-thinking-2026-02-12 is emitted for cc_entrypoint=cli and omitted for
+// cc_entrypoint=sdk-cli. It is also dropped for requests that carry
+// thinking.display, see claudeThinkingDisplaySet.
 var claudeCodeCLIConstantBetas = []string{
 	"interleaved-thinking-2025-05-14",
 	claudeRedactThinkingBeta,
@@ -188,7 +188,11 @@ func isManagedClaudeBeta(beta string) bool {
 // mid-conversation-system always sent, dangerous-tool-use ahead of effort, and
 // no message-threads or thinking-display-updates.
 func claudeCodeCLIBetas(body []byte, requested map[string]bool, oauthToken bool, legacyWireOpt ...bool) string {
-	// The optional trailing flag keeps the upstream three-argument call shape.
+	return claudeCodeCLIBetasForEntrypoint(body, requested, oauthToken, config.ClaudeCloakEntrypointCLI, legacyWireOpt...)
+}
+
+func claudeCodeCLIBetasForEntrypoint(body []byte, requested map[string]bool, oauthToken bool, entrypoint string, legacyWireOpt ...bool) string {
+	// NOTE: The optional trailing flag keeps the upstream four-argument call shape.
 	legacyWire := len(legacyWireOpt) > 0 && legacyWireOpt[0]
 	betas := make([]string, 0, len(claudeCodeCLIConstantBetas)+len(claudeCodeTrailingBetas)+12)
 	isProbeOrHelper := helps.IsClaudeProbeOrHelperRequest(body)
@@ -204,7 +208,7 @@ func claudeCodeCLIBetas(body []byte, requested map[string]bool, oauthToken bool,
 	if requested[claudeContext1MBeta] {
 		betas = append(betas, claudeContext1MBeta)
 	}
-	redactThinking := !claudeThinkingDisplaySet(body)
+	redactThinking := !claudeThinkingDisplaySet(body) && !strings.EqualFold(strings.TrimSpace(entrypoint), config.ClaudeCloakEntrypointSDKCLI)
 	for _, beta := range claudeCodeCLIConstantBetas {
 		if beta == claudeRedactThinkingBeta && !redactThinking {
 			continue
@@ -1259,7 +1263,7 @@ func applyClaudeHeadersWithNativeProfile(
 	credentialUsesBearer := claudeCredentialUsesOAuth(auth, apiKey)
 	useAPIKey := !credentialUsesBearer
 	fp := resolveClaudeFingerprintPolicy(cfg, auth, apiKey)
-	wirePolicy, _ := resolveClaudeWirePolicy(cfg, auth, apiKey, confirmedClaudeCode)
+	wirePolicy, cloakSettings := resolveClaudeWirePolicy(cfg, auth, apiKey, confirmedClaudeCode)
 	if wirePolicy.Uncloak {
 		confirmedClaudeCode = false
 		helperProfile = false
@@ -1308,7 +1312,11 @@ func applyClaudeHeadersWithNativeProfile(
 
 	baseBetas := incomingBetas
 	if !preserveCallerFingerprint {
-		baseBetas = claudeCodeCLIBetas(body, requestedMap, useOAuthBetas, legacyWire)
+		cloakEntrypoint := config.ClaudeCloakEntrypointCLI
+		if wirePolicy.Cloak && !confirmedClaudeCode && cloakSettings.entrypoint != "" {
+			cloakEntrypoint = cloakSettings.entrypoint
+		}
+		baseBetas = claudeCodeCLIBetasForEntrypoint(body, requestedMap, useOAuthBetas, cloakEntrypoint, legacyWire)
 		if countTokens {
 			baseBetas = claudeCountTokensBetasForCredential(useOAuthBetas)
 			if advisorNeeded {
@@ -1695,6 +1703,11 @@ func applyClaudeHeadersWithNativeProfile(
 		}
 	} else {
 		helps.ApplyClaudeLegacyDeviceHeaders(r, incomingHeaders, cfg, confirmedClaudeCode)
+	}
+	if wirePolicy.Cloak && !confirmedClaudeCode && cloakSettings.entrypoint != "" {
+		if currentUA := r.Header.Get("User-Agent"); currentUA != "" {
+			r.Header.Set("User-Agent", helps.ClaudeUserAgentWithEntrypoint(currentUA, cloakSettings.entrypoint))
+		}
 	}
 	var attrs map[string]string
 	if auth != nil {
