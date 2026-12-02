@@ -75,7 +75,7 @@ func gunzipForTest(t *testing.T, compressed []byte) []byte {
 func TestGzipRequestBodyRoundTrips(t *testing.T) {
 	plain := []byte(strings.Repeat("compressible payload ", 256))
 
-	compressed, ok := GzipRequestBody(plain)
+	compressed, ok := GzipRequestBody(plain, gzip.BestSpeed)
 	if !ok || len(compressed) >= len(plain) {
 		t.Fatalf("GzipRequestBody() = (%d bytes, %t), want a smaller body", len(compressed), ok)
 	}
@@ -84,8 +84,29 @@ func TestGzipRequestBodyRoundTrips(t *testing.T) {
 	}
 }
 
+func TestGzipRequestBodyAppliesLevel(t *testing.T) {
+	plain := []byte(strings.Repeat("compressible payload ", 256))
+
+	for _, tt := range []struct {
+		level      int
+		wantHeader byte
+	}{
+		{level: gzip.BestSpeed, wantHeader: 4},
+		{level: gzip.BestCompression, wantHeader: 2},
+	} {
+		compressed, ok := GzipRequestBody(plain, tt.level)
+		if !ok {
+			t.Fatalf("GzipRequestBody(level %d) did not compress", tt.level)
+		}
+		// NOTE: The gzip header's XFL byte records BestCompression as 2 and BestSpeed as 4.
+		if compressed[8] != tt.wantHeader {
+			t.Fatalf("level %d: XFL = %d, want %d", tt.level, compressed[8], tt.wantHeader)
+		}
+	}
+}
+
 func TestGzipRequestBodyKeepsPayloadWhenNotSmaller(t *testing.T) {
-	if compressed, ok := GzipRequestBody([]byte(`{}`)); ok || compressed != nil {
+	if compressed, ok := GzipRequestBody([]byte(`{}`), gzip.BestSpeed); ok || compressed != nil {
 		t.Fatalf("GzipRequestBody(tiny) = (%d bytes, %t), want (nil, false)", len(compressed), ok)
 	}
 }
@@ -94,7 +115,7 @@ func TestDoWithGzipFallbackSendsGzipCopy(t *testing.T) {
 	plain := []byte(strings.Repeat("compressible payload ", 256))
 	client, seen := newGzipTestClient(t)
 
-	resp, errDo := DoWithGzipFallback(client, newGzipTestRequest(t, plain), 1024, func(*http.Response) bool { return false })
+	resp, errDo := DoWithGzipFallback(client, newGzipTestRequest(t, plain), 1024, gzip.BestSpeed, func(*http.Response) bool { return false })
 	if errDo != nil {
 		t.Fatalf("DoWithGzipFallback error: %v", errDo)
 	}
@@ -139,7 +160,7 @@ func TestDoWithGzipFallbackLeavesBodyPlain(t *testing.T) {
 			req := tt.req(t)
 			plainLength := req.ContentLength
 
-			resp, errDo := DoWithGzipFallback(client, req, tt.min, func(*http.Response) bool { return true })
+			resp, errDo := DoWithGzipFallback(client, req, tt.min, gzip.BestSpeed, func(*http.Response) bool { return true })
 			if errDo != nil {
 				t.Fatalf("DoWithGzipFallback error: %v", errDo)
 			}
@@ -156,7 +177,7 @@ func TestDoWithGzipFallbackResendsPlainWhenRefused(t *testing.T) {
 	plain := []byte(strings.Repeat("compressible payload ", 256))
 	client, seen := newGzipTestClient(t, http.StatusUnsupportedMediaType)
 
-	resp, errDo := DoWithGzipFallback(client, newGzipTestRequest(t, plain), 1024, func(resp *http.Response) bool {
+	resp, errDo := DoWithGzipFallback(client, newGzipTestRequest(t, plain), 1024, gzip.BestSpeed, func(resp *http.Response) bool {
 		return resp.StatusCode == http.StatusUnsupportedMediaType
 	})
 	if errDo != nil {
@@ -182,7 +203,7 @@ func TestDoWithGzipFallbackKeepsAcceptedResponse(t *testing.T) {
 	plain := []byte(strings.Repeat("compressible payload ", 256))
 	client, seen := newGzipTestClient(t, http.StatusInternalServerError)
 
-	resp, errDo := DoWithGzipFallback(client, newGzipTestRequest(t, plain), 1024, func(*http.Response) bool { return false })
+	resp, errDo := DoWithGzipFallback(client, newGzipTestRequest(t, plain), 1024, gzip.BestSpeed, func(*http.Response) bool { return false })
 	if errDo != nil {
 		t.Fatalf("DoWithGzipFallback error: %v", errDo)
 	}
@@ -201,7 +222,7 @@ func TestDoWithGzipFallbackDoesNotResendOnTransportError(t *testing.T) {
 		return nil, errors.New("dial failed")
 	})}
 
-	if _, errDo := DoWithGzipFallback(client, newGzipTestRequest(t, plain), 1024, func(*http.Response) bool { return true }); errDo == nil {
+	if _, errDo := DoWithGzipFallback(client, newGzipTestRequest(t, plain), 1024, gzip.BestSpeed, func(*http.Response) bool { return true }); errDo == nil {
 		t.Fatal("DoWithGzipFallback error = nil, want the transport error")
 	}
 	if attempts != 1 {

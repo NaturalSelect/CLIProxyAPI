@@ -1,6 +1,7 @@
 package config
 
 import (
+	"compress/gzip"
 	"fmt"
 	"math"
 	"path/filepath"
@@ -150,6 +151,8 @@ type ClaudeConfig struct {
 	UpstreamRequestCompression bool `yaml:"upstream-request-compression" json:"upstream-request-compression"`
 	// UpstreamRequestCompressionMinBytes defaults to 4096 when zero or negative.
 	UpstreamRequestCompressionMinBytes int `yaml:"upstream-request-compression-min-bytes,omitempty" json:"upstream-request-compression-min-bytes,omitempty"`
+	// NOTE: gzip level 1-9; zero or out-of-range uses 1.
+	UpstreamRequestCompressionLevel int `yaml:"upstream-request-compression-level,omitempty" json:"upstream-request-compression-level,omitempty"`
 }
 
 // RequestCompressionMinBytes returns the minimum request size eligible for compression.
@@ -158,6 +161,20 @@ func (c *ClaudeConfig) RequestCompressionMinBytes() int {
 		return 4096
 	}
 	return c.UpstreamRequestCompressionMinBytes
+}
+
+func (c *ClaudeConfig) RequestCompressionLevel() int {
+	if c == nil {
+		return gzip.BestSpeed
+	}
+	return effectiveGzipRequestCompressionLevel(c.UpstreamRequestCompressionLevel)
+}
+
+func effectiveGzipRequestCompressionLevel(level int) int {
+	if level < gzip.BestSpeed || level > gzip.BestCompression {
+		return gzip.BestSpeed
+	}
+	return level
 }
 
 // ClaudeCloakDefaults holds shared opt-in cloak defaults under upstream.claude.cloak.
@@ -387,6 +404,9 @@ type AntigravityConfig struct {
 	// UpstreamRequestCompressionMinBytes defaults to 1024 when zero or negative.
 	UpstreamRequestCompressionMinBytes int `yaml:"upstream-request-compression-min-bytes,omitempty" json:"upstream-request-compression-min-bytes,omitempty"`
 
+	// NOTE: gzip level 1-9; zero or out-of-range uses 1.
+	UpstreamRequestCompressionLevel int `yaml:"upstream-request-compression-level,omitempty" json:"upstream-request-compression-level,omitempty"`
+
 	// TOSPauseWindow controls the pool-wide protective pause armed after the first
 	// 403 TOS_VIOLATION. Defaults to "0" (disabled), so only the violating
 	// credential is deactivated unless a positive Go duration string (e.g. "6h")
@@ -411,6 +431,13 @@ func (c *AntigravityConfig) RequestCompressionMinBytes() int {
 		return 1024
 	}
 	return c.UpstreamRequestCompressionMinBytes
+}
+
+func (c *AntigravityConfig) RequestCompressionLevel() int {
+	if c == nil {
+		return gzip.BestSpeed
+	}
+	return effectiveGzipRequestCompressionLevel(c.UpstreamRequestCompressionLevel)
 }
 
 // AntigravityConnectionPoolConfig controls upstream HTTP/1.1 connection pooling behavior for Antigravity.
@@ -459,6 +486,8 @@ type CodexConfig struct {
 	UpstreamRequestCompression bool `yaml:"upstream-request-compression" json:"upstream-request-compression"`
 	// UpstreamRequestCompressionMinBytes defaults to 1024 when zero or negative.
 	UpstreamRequestCompressionMinBytes int `yaml:"upstream-request-compression-min-bytes,omitempty" json:"upstream-request-compression-min-bytes,omitempty"`
+	// NOTE: zstd level 1-22 mapped to four encoder tiers (1-2, 3-5, 6-9, 10+); zero or out-of-range uses 3.
+	UpstreamRequestCompressionLevel int `yaml:"upstream-request-compression-level,omitempty" json:"upstream-request-compression-level,omitempty"`
 	// DisableCodexCloaking disables forcing the official Codex identity headers on HTTP/SSE and WebSocket requests.
 	DisableCodexCloaking bool `yaml:"disable-codex-cloaking" json:"disable-codex-cloaking"`
 	// StreamBootstrapBuffering holds back the frames that arrive before generation starts, none of
@@ -516,6 +545,13 @@ func (c *CodexConfig) RequestCompressionMinBytes() int {
 		return 1024
 	}
 	return c.UpstreamRequestCompressionMinBytes
+}
+
+func (c *CodexConfig) RequestCompressionLevel() int {
+	if c == nil || c.UpstreamRequestCompressionLevel < 1 || c.UpstreamRequestCompressionLevel > 22 {
+		return 3
+	}
+	return c.UpstreamRequestCompressionLevel
 }
 
 // DefaultSignInWithChatGPTIdentifier is the default identifier (agent_name_hint and User-Agent prefix)

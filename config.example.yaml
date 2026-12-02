@@ -471,6 +471,9 @@ upstream:
     upstream-request-compression: false
     # Request bodies smaller than this many bytes are sent uncompressed.
     upstream-request-compression-min-bytes: 1024
+    # zstd level 1-22 for compressed request bodies. Levels fall into four encoder tiers
+    # (1-2, 3-5, 6-9, 10+); higher tiers compress more and cost more CPU. Default: 3.
+    upstream-request-compression-level: 3
     # Enable permessage-deflate compression on Codex WebSocket connections
     # (upstream and downstream) after negotiation. Default: true.
     websocket-compression: true
@@ -611,6 +614,8 @@ upstream:
     upstream-request-compression: false
     # Request bodies smaller than this many bytes are sent uncompressed. Default: 4096.
     upstream-request-compression-min-bytes: 4096
+    # gzip level 1-9 for compressed request bodies; higher compresses more and costs more CPU. Default: 1.
+    upstream-request-compression-level: 1
 
     # Claude prompt-cache planning.
     prompt-cache:
@@ -1389,6 +1394,7 @@ oauth:
       # upstream-request-compression: false  # optional: gzip request bodies for large Antigravity requests
       #                                      # (the endpoint accepts identity/gzip only; zstd is rejected with HTTP 415)
       # upstream-request-compression-min-bytes: 1024  # bodies below this size are sent uncompressed (default: 1024)
+      # upstream-request-compression-level: 1  # gzip level 1-9; higher compresses more and costs more CPU (default: 1)
       # tos-pause-window: "0"         # optional: pool-wide protective pause after the first 403 TOS_VIOLATION
                                     # (default "0" = disabled; set a positive duration such as "6h" to enable pool-wide pause)
       # aicode-endpoint-mode: "v1internal" # optional: upstream inference protocol ("v1internal" | "auto" | "v1alpha")

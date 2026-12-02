@@ -442,7 +442,7 @@ func (e *AntigravityExecutor) sendAntigravityRequest(client *http.Client, req *h
 	if e.cfg == nil || !e.cfg.Antigravity.UpstreamRequestCompression {
 		return client.Do(req)
 	}
-	return helps.DoWithGzipFallback(client, req, e.cfg.Antigravity.RequestCompressionMinBytes(), func(resp *http.Response) bool {
+	return helps.DoWithGzipFallback(client, req, e.cfg.Antigravity.RequestCompressionMinBytes(), e.cfg.Antigravity.RequestCompressionLevel(), func(resp *http.Response) bool {
 		return resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnsupportedMediaType
 	})
 }

@@ -1744,7 +1744,7 @@ func doClaudeUpstreamRequest(client *http.Client, req *http.Request, cfg *config
 	if cfg == nil || !cfg.Claude.UpstreamRequestCompression || !isAnthropicUpstreamURL(req.URL) {
 		return client.Do(req)
 	}
-	return helps.DoWithGzipFallback(client, req, cfg.Claude.RequestCompressionMinBytes(), helps.ClaudeRefusedGzipRequest)
+	return helps.DoWithGzipFallback(client, req, cfg.Claude.RequestCompressionMinBytes(), cfg.Claude.RequestCompressionLevel(), helps.ClaudeRefusedGzipRequest)
 }
 
 // claudeWireHeaderCasing maps Go's canonical header name to the exact casing

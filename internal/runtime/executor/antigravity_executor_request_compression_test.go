@@ -130,6 +130,32 @@ func TestAntigravitySendRequest_CompressesLargeBody(t *testing.T) {
 	}
 }
 
+func TestAntigravitySendRequest_UsesConfiguredCompressionLevel(t *testing.T) {
+	cfg := antigravityCompressionConfig(0)
+	cfg.Antigravity.UpstreamRequestCompressionLevel = gzip.BestCompression
+	var wire []byte
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		var errRead error
+		wire, errRead = io.ReadAll(req.Body)
+		if errRead != nil {
+			t.Errorf("read request body error: %v", errRead)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+	})}
+
+	resp, errDo := NewAntigravityExecutor(cfg).
+		sendAntigravityRequest(client, newAntigravityCompressionRequest(t, "https://antigravity.example/v1", antigravityCompressionPayload(512)))
+	if errDo != nil {
+		t.Fatalf("sendAntigravityRequest error: %v", errDo)
+	}
+	defer closeAntigravityCompressionResponse(t, resp)
+
+	// NOTE: The gzip header's XFL byte records BestCompression as 2 and BestSpeed as 4.
+	if len(wire) < 9 || wire[8] != 2 {
+		t.Fatalf("gzip header = %v, want the BestCompression marker", wire[:min(len(wire), 10)])
+	}
+}
+
 func TestAntigravitySendRequest_LeavesBodyPlain(t *testing.T) {
 	tests := []struct {
 		name    string

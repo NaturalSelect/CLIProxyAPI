@@ -141,6 +141,23 @@ func TestDoClaudeUpstreamRequest_CompressesAnthropicBody(t *testing.T) {
 	}
 }
 
+func TestDoClaudeUpstreamRequest_UsesConfiguredCompressionLevel(t *testing.T) {
+	cfg := claudeGzipTestConfig(true, 0)
+	cfg.Claude.UpstreamRequestCompressionLevel = gzip.BestCompression
+	client, seen := newClaudeGzipTestClient(t)
+
+	resp, errDo := doClaudeUpstreamRequest(client, newClaudeGzipTestRequest(t, claudeGzipTestMessagesURL, claudeGzipTestPayload()), cfg)
+	if errDo != nil {
+		t.Fatalf("doClaudeUpstreamRequest error: %v", errDo)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	// NOTE: The gzip header's XFL byte records BestCompression as 2 and BestSpeed as 4.
+	if wire := (*seen)[0].wire; len(wire) < 9 || wire[8] != 2 {
+		t.Fatalf("gzip header = %v, want the BestCompression marker", wire[:min(len(wire), 10)])
+	}
+}
+
 func TestDoClaudeUpstreamRequest_LeavesBodyPlain(t *testing.T) {
 	plain := claudeGzipTestPayload()
 	tests := []struct {

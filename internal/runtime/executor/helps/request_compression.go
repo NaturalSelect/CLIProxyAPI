@@ -12,11 +12,11 @@ import (
 // NOTE: Bounds how much of a refusal body is read so the keep-alive connection can be reused.
 const gzipRefusalDrainBytes = 64 << 10
 
-// GzipRequestBody gzips payload at BestSpeed and reports whether the result is
+// GzipRequestBody gzips payload at level and reports whether the result is
 // strictly smaller than payload.
-func GzipRequestBody(payload []byte) ([]byte, bool) {
+func GzipRequestBody(payload []byte, level int) ([]byte, bool) {
 	var buf bytes.Buffer
-	writer, errNew := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+	writer, errNew := gzip.NewWriterLevel(&buf, level)
 	if errNew != nil {
 		return nil, false
 	}
@@ -36,8 +36,8 @@ func GzipRequestBody(payload []byte) ([]byte, bool) {
 // that the upstream rejected the encoding, discards that response and sends req
 // unchanged. Bodies below minBytes, or that gzip would not shrink, are sent as-is.
 // NOTE: Call it only after payload finalization; req is never consumed, so it stays valid for the plain resend.
-func DoWithGzipFallback(client *http.Client, req *http.Request, minBytes int, refused func(*http.Response) bool) (*http.Response, error) {
-	gzipReq := gzipRequestCopy(req, minBytes)
+func DoWithGzipFallback(client *http.Client, req *http.Request, minBytes, level int, refused func(*http.Response) bool) (*http.Response, error) {
+	gzipReq := gzipRequestCopy(req, minBytes, level)
 	if gzipReq == nil {
 		return client.Do(req)
 	}
@@ -49,7 +49,7 @@ func DoWithGzipFallback(client *http.Client, req *http.Request, minBytes int, re
 	return client.Do(req)
 }
 
-func gzipRequestCopy(req *http.Request, minBytes int) *http.Request {
+func gzipRequestCopy(req *http.Request, minBytes, level int) *http.Request {
 	if req.GetBody == nil || req.ContentLength < int64(minBytes) {
 		return nil
 	}
@@ -64,7 +64,7 @@ func gzipRequestCopy(req *http.Request, minBytes int) *http.Request {
 	if errRead != nil {
 		return nil
 	}
-	compressed, ok := GzipRequestBody(plain)
+	compressed, ok := GzipRequestBody(plain, level)
 	if !ok {
 		return nil
 	}
