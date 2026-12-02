@@ -385,6 +385,13 @@ type AntigravityConfig struct {
 	// SystemReminder moves the caller system instruction into an <EPHEMERAL_MESSAGE> block at the start of the first user turn and wraps user text in <USER_REQUEST>, unless the caller User-Agent starts with "antigravity".
 	SystemReminder bool `yaml:"system-reminder" json:"system-reminder"`
 
+	RefreshMode                 string `yaml:"refresh-mode,omitempty" json:"refresh-mode,omitempty"`
+	RefreshLead                 string `yaml:"refresh-lead,omitempty" json:"refresh-lead,omitempty"`
+	GzipRequestMinBytes         *int   `yaml:"gzip-request-min-bytes,omitempty" json:"gzip-request-min-bytes,omitempty"`
+	PreserveStreamUsageMetadata bool   `yaml:"preserve-stream-usage-metadata,omitempty" json:"preserve-stream-usage-metadata,omitempty"`
+	UserAgentPlatform           string `yaml:"user-agent-platform,omitempty" json:"user-agent-platform,omitempty"`
+	StrictHubEnvelope           bool   `yaml:"strict-hub-envelope,omitempty" json:"strict-hub-envelope,omitempty"`
+
 	// SensitiveWords is a list of words to obfuscate with invisible combining grapheme joiners in system instructions.
 	SensitiveWords []string `yaml:"sensitive-words,omitempty" json:"sensitive-words,omitempty"`
 
@@ -442,6 +449,9 @@ func (c *AntigravityConfig) RequestCompressionLevel() int {
 
 // AntigravityConnectionPoolConfig controls upstream HTTP/1.1 connection pooling behavior for Antigravity.
 type AntigravityConnectionPoolConfig struct {
+	ReuseWithinTurn bool `yaml:"reuse-within-turn,omitempty" json:"reuse-within-turn,omitempty"`
+	ShareWithProbes bool `yaml:"share-with-probes,omitempty" json:"share-with-probes,omitempty"`
+
 	// Enabled controls whether upstream connection pooling is enabled.
 	// Defaults to false (short-lived connection mode). Set to true to enable connection pooling.
 	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
