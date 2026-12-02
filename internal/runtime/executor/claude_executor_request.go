@@ -1738,10 +1738,13 @@ func applyClaudeHeadersWithNativeProfile(
 // call. Folding the wire-casing pass in here makes it structurally impossible
 // for one of the three request paths to drift away from the others, which is
 // exactly how the streaming and non-streaming beta sets diverged before.
-func doClaudeUpstreamRequest(client *http.Client, req *http.Request) (*http.Response, error) {
+func doClaudeUpstreamRequest(client *http.Client, req *http.Request, cfg *config.Config) (*http.Response, error) {
 	applyClaudeWireHeaderCasing(req)
 	cliproxyexecutor.MarkUpstreamAttempt(req.Context())
-	return client.Do(req)
+	if cfg == nil || !cfg.Claude.UpstreamRequestCompression || !isAnthropicUpstreamURL(req.URL) {
+		return client.Do(req)
+	}
+	return helps.DoWithGzipFallback(client, req, cfg.Claude.RequestCompressionMinBytes(), helps.ClaudeRefusedGzipRequest)
 }
 
 // claudeWireHeaderCasing maps Go's canonical header name to the exact casing
