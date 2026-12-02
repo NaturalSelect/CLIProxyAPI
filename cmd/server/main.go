@@ -605,6 +605,8 @@ func run() (exitStatus int) {
 		log.Errorf("failed to configure log output: %v", err)
 		return 1
 	}
+	// NOTE: Log lines are written in the background, so they must be flushed before the process exits.
+	defer logging.CloseLogOutputs()
 
 	log.Infof("CLIProxyAPI Version: %s, Commit: %s, BuiltAt: %s", buildinfo.Version, buildinfo.Commit, buildinfo.BuildDate)
 

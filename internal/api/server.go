@@ -378,6 +378,11 @@ func (s *Server) Start() error {
 	s.muxHTTPListener = httpListener
 	s.listenerMu.Unlock()
 
+	// NOTE: Workers start here and stop in Stop, so a server that never starts holds no goroutines.
+	if starter, ok := s.requestLogger.(interface{ EnableAsyncWrites() }); ok {
+		starter.EnableAsyncWrites()
+	}
+
 	httpErrCh := make(chan error, 1)
 	acceptErrCh := make(chan error, 1)
 
@@ -513,6 +518,9 @@ func (s *Server) Stop(ctx context.Context) error {
 	}
 	if s.tunnelHub != nil {
 		s.tunnelHub.Close()
+	}
+	if flusher, ok := s.requestLogger.(interface{ Close() }); ok {
+		flusher.Close()
 	}
 	if errCloseServer != nil {
 		return fmt.Errorf("failed to shutdown HTTP server: %v", errCloseServer)

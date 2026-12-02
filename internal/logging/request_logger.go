@@ -6,6 +6,7 @@ package logging
 import (
 	"fmt"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
@@ -158,6 +159,9 @@ type FileRequestLogger struct {
 	errorLogsMaxFiles int
 
 	homeEnabled bool
+
+	// asyncJobs, when set, writes non-streaming request logs off the request goroutine.
+	asyncJobs atomic.Pointer[jobQueue]
 }
 
 // NewFileRequestLogger creates a new file-based request logger.
@@ -184,6 +188,27 @@ func NewFileRequestLogger(enabled bool, logsDir string, configDir string, errorL
 		logsDir:           logsDir,
 		errorLogsMaxFiles: errorLogsMaxFiles,
 		homeEnabled:       false,
+	}
+}
+
+const (
+	requestLogWorkers = 4
+	// NOTE: Each queued job holds a full request and response body, so the queue stays short.
+	requestLogQueueSize = 32
+)
+
+// EnableAsyncWrites makes non-streaming request logs return before the file is written.
+// Call Close to flush on shutdown.
+func (l *FileRequestLogger) EnableAsyncWrites() {
+	if previous := l.asyncJobs.Swap(newJobQueue(requestLogWorkers, requestLogQueueSize)); previous != nil {
+		previous.Close()
+	}
+}
+
+// Close waits for queued request logs to be written; later logs are written synchronously.
+func (l *FileRequestLogger) Close() {
+	if queue := l.asyncJobs.Swap(nil); queue != nil {
+		queue.Close()
 	}
 }
 

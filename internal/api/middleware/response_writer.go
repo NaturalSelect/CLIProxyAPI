@@ -58,6 +58,7 @@ type ResponseWriterWrapper struct {
 	panicked            bool                        // panicked records whether a handler panicked (even after committing a 2xx response).
 	finalized           bool                        // finalized prevents post-Finalize writes (e.g. outer recovery) from reopening stream writers.
 	firstChunkTimestamp time.Time                   // firstChunkTimestamp captures TTFB for streaming responses.
+	droppedChunks       int                         // droppedChunks counts streamed chunks the log writer was too slow to accept.
 }
 
 // NewResponseWriterWrapper creates and initializes a new ResponseWriterWrapper.
@@ -123,10 +124,7 @@ func (w *ResponseWriterWrapper) Write(data []byte) (int, error) {
 			w.firstChunkTimestamp = time.Now()
 		}
 		// For streaming responses: Send to async logging channel (non-blocking)
-		select {
-		case w.chunkChannel <- append([]byte(nil), data[:n]...): // Non-blocking send with copy
-		default: // Channel full, skip logging to avoid blocking
-		}
+		w.enqueueStreamChunk(append([]byte(nil), data[:n]...))
 		return n, err
 	}
 
@@ -217,10 +215,7 @@ func (w *ResponseWriterWrapper) WriteString(data string) (int, error) {
 		if w.firstChunkTimestamp.IsZero() {
 			w.firstChunkTimestamp = time.Now()
 		}
-		select {
-		case w.chunkChannel <- []byte(data[:n]):
-		default:
-		}
+		w.enqueueStreamChunk([]byte(data[:n]))
 		return n, err
 	}
 
@@ -382,6 +377,15 @@ func (w *ResponseWriterWrapper) currentCapturedRequestBody() []byte {
 	return w.requestInfo.Body
 }
 
+// NOTE: A full channel drops the chunk so a slow log writer never delays the client.
+func (w *ResponseWriterWrapper) enqueueStreamChunk(chunk []byte) {
+	select {
+	case w.chunkChannel <- chunk:
+	default:
+		w.droppedChunks++
+	}
+}
+
 // processStreamingChunks runs in a separate goroutine to process response chunks from the chunkChannel.
 // It asynchronously writes each chunk to the streaming log writer.
 func (w *ResponseWriterWrapper) processStreamingChunks(done chan struct{}, chunkChan <-chan []byte, streamWriter logging.StreamingLogWriter) {
@@ -470,6 +474,9 @@ func (w *ResponseWriterWrapper) Finalize(c *gin.Context) error {
 		if w.streamDone != nil {
 			<-w.streamDone
 			w.streamDone = nil
+		}
+		if w.droppedChunks > 0 {
+			log.WithField("request_id", w.requestInfo.RequestID).Warnf("request log is missing %d streamed chunks because the log writer fell behind", w.droppedChunks)
 		}
 
 		w.streamWriter.SetFirstChunkTimestamp(w.firstChunkTimestamp)

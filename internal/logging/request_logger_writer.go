@@ -71,6 +71,26 @@ func (l *FileRequestLogger) LogRequestWithOptionsAndAllSourcesAndTiming(url, met
 }
 
 func (l *FileRequestLogger) logRequestWithSources(url, method string, requestHeaders map[string][]string, body []byte, statusCode int, responseHeaders map[string][]string, response, websocketTimeline []byte, websocketTimelineSource *FileBodySource, apiRequest []byte, apiRequestSource *FileBodySource, apiResponse []byte, apiResponseSource *FileBodySource, apiWebsocketTimeline []byte, apiWebsocketTimelineSource *FileBodySource, apiResponseErrors []*interfaces.ErrorMessage, force bool, requestID string, requestTimestamp, apiResponseTimestamp time.Time, timing RequestTimingSnapshot) error {
+	write := func() error {
+		return l.writeRequestLogWithSources(url, method, requestHeaders, body, statusCode, responseHeaders, response, websocketTimeline, websocketTimelineSource, apiRequest, apiRequestSource, apiResponse, apiResponseSource, apiWebsocketTimeline, apiWebsocketTimelineSource, apiResponseErrors, force, requestID, requestTimestamp, apiResponseTimestamp, timing)
+	}
+	queue := l.asyncJobs.Load()
+	if queue == nil || (!l.enabled && !force) {
+		return write()
+	}
+	// NOTE: The caller never sees a background write error, so it is logged here.
+	queued := queue.Submit(func() {
+		if errWrite := write(); errWrite != nil {
+			log.WithError(errWrite).WithField("request_id", requestID).Warn("failed to write request log")
+		}
+	})
+	if !queued {
+		return write()
+	}
+	return nil
+}
+
+func (l *FileRequestLogger) writeRequestLogWithSources(url, method string, requestHeaders map[string][]string, body []byte, statusCode int, responseHeaders map[string][]string, response, websocketTimeline []byte, websocketTimelineSource *FileBodySource, apiRequest []byte, apiRequestSource *FileBodySource, apiResponse []byte, apiResponseSource *FileBodySource, apiWebsocketTimeline []byte, apiWebsocketTimelineSource *FileBodySource, apiResponseErrors []*interfaces.ErrorMessage, force bool, requestID string, requestTimestamp, apiResponseTimestamp time.Time, timing RequestTimingSnapshot) error {
 	defer cleanupFileBodySources(websocketTimelineSource, apiRequestSource, apiResponseSource, apiWebsocketTimelineSource)
 
 	if !l.enabled && !force {

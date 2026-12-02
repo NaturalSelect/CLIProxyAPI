@@ -3,6 +3,8 @@ package logging
 import (
 	"bytes"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -148,7 +150,7 @@ func TestConfigureLogOutput_V8MigrationMirror(t *testing.T) {
 
 	origOut := log.StandardLogger().Out
 	t.Cleanup(func() {
-		closeLogOutputs()
+		CloseLogOutputs()
 		log.SetOutput(origOut)
 	})
 
@@ -186,6 +188,66 @@ func TestConfigureLogOutput_V8MigrationMirror(t *testing.T) {
 	}
 }
 
+func TestConfigureLogOutput_DrainsQueuedLinesWhenSwitchingDestination(t *testing.T) {
+	cfg := &config.Config{
+		LoggingToFile: true,
+		AuthDir:       t.TempDir(),
+	}
+
+	origOut := log.StandardLogger().Out
+	t.Cleanup(func() {
+		CloseLogOutputs()
+		log.SetOutput(origOut)
+	})
+
+	if err := ConfigureLogOutput(cfg); err != nil {
+		t.Fatalf("ConfigureLogOutput(LoggingToFile=true) error = %v", err)
+	}
+	logPath := filepath.Join(ResolveLogDirectory(cfg), "main.log")
+
+	log.Info("queued-before-switch")
+
+	cfg.LoggingToFile = false
+	if err := ConfigureLogOutput(cfg); err != nil {
+		t.Fatalf("ConfigureLogOutput(LoggingToFile=false) error = %v", err)
+	}
+
+	raw, errRead := os.ReadFile(logPath)
+	if errRead != nil {
+		t.Fatalf("read main.log: %v", errRead)
+	}
+	if !strings.Contains(string(raw), "queued-before-switch") {
+		t.Fatalf("main.log missing line queued before the switch: %q", string(raw))
+	}
+}
+
+func TestCloseLogOutputsFlushesQueuedLinesToFile(t *testing.T) {
+	cfg := &config.Config{
+		LoggingToFile: true,
+		AuthDir:       t.TempDir(),
+	}
+
+	origOut := log.StandardLogger().Out
+	t.Cleanup(func() {
+		CloseLogOutputs()
+		log.SetOutput(origOut)
+	})
+
+	if err := ConfigureLogOutput(cfg); err != nil {
+		t.Fatalf("ConfigureLogOutput error = %v", err)
+	}
+	log.Info("queued-before-close")
+	CloseLogOutputs()
+
+	raw, errRead := os.ReadFile(filepath.Join(ResolveLogDirectory(cfg), "main.log"))
+	if errRead != nil {
+		t.Fatalf("read main.log: %v", errRead)
+	}
+	if !strings.Contains(string(raw), "queued-before-close") {
+		t.Fatalf("main.log missing line queued before close: %q", string(raw))
+	}
+}
+
 func TestConfigureLogOutput_ConcurrentMigration(t *testing.T) {
 	tempDir := t.TempDir()
 	cfgFile := &config.Config{
@@ -199,7 +261,7 @@ func TestConfigureLogOutput_ConcurrentMigration(t *testing.T) {
 
 	origOut := log.StandardLogger().Out
 	t.Cleanup(func() {
-		closeLogOutputs()
+		CloseLogOutputs()
 		log.SetOutput(origOut)
 	})
 

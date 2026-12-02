@@ -22,6 +22,7 @@ var (
 	writerMu       sync.RWMutex
 	consoleMu      sync.Mutex
 	logWriter      *lumberjack.Logger
+	logOutput      *asyncLogWriter
 	ginInfoWriter  *io.PipeWriter
 	ginErrorWriter *io.PipeWriter
 	consoleWriter  io.Writer = os.Stderr
@@ -177,7 +178,7 @@ func SetupBaseLogger() {
 			log.StandardLogger().Infof(format, values...)
 		}
 
-		log.RegisterExitHandler(closeLogOutputs)
+		log.RegisterExitHandler(CloseLogOutputs)
 	})
 }
 
@@ -238,10 +239,17 @@ func ConfigureLogOutput(cfg *config.Config) error {
 		if err := os.MkdirAll(logDir, 0o755); err != nil {
 			return fmt.Errorf("logging: failed to create log directory: %w", err)
 		}
-		if logWriter != nil {
-			_ = logWriter.Close()
-		}
 		protectedPath = filepath.Join(logDir, "main.log")
+	}
+
+	// NOTE: Draining first keeps lines still queued for the old destination ahead of the new one.
+	if logOutput != nil {
+		logOutput.Close()
+	}
+	previousWriter := logWriter
+	var sink io.Writer = os.Stdout
+	logWriter = nil
+	if cfg.LoggingToFile {
 		logWriter = &lumberjack.Logger{
 			Filename:   protectedPath,
 			MaxSize:    10,
@@ -249,25 +257,29 @@ func ConfigureLogOutput(cfg *config.Config) error {
 			MaxAge:     0,
 			Compress:   false,
 		}
-		log.SetOutput(logWriter)
-	} else {
-		if logWriter != nil {
-			_ = logWriter.Close()
-			logWriter = nil
-		}
-		log.SetOutput(os.Stdout)
+		sink = logWriter
+	}
+	logOutput = newAsyncLogWriter(sink)
+	log.SetOutput(logOutput)
+	if previousWriter != nil {
+		_ = previousWriter.Close()
 	}
 
 	configureLogDirCleanerLocked(logDir, cfg.LogsMaxTotalSizeMB, protectedPath)
 	return nil
 }
 
-func closeLogOutputs() {
+// CloseLogOutputs writes out every queued log line and closes the log destinations.
+func CloseLogOutputs() {
 	writerMu.Lock()
 	defer writerMu.Unlock()
 
 	stopLogDirCleanerLocked()
 
+	if logOutput != nil {
+		logOutput.Close()
+		logOutput = nil
+	}
 	if logWriter != nil {
 		_ = logWriter.Close()
 		logWriter = nil
