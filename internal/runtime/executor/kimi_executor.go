@@ -868,6 +868,8 @@ func (e *KimiExecutor) executeResponsesStream(ctx context.Context, auth *cliprox
 		emitTranslatedLine := func(line []byte) bool {
 			trimmedLine := bytes.TrimSpace(line)
 			isBlankLine := len(trimmedLine) == 0
+			// NOTE: Events expanded by the apply-patch bridge carry their own blank-line terminator.
+			frameEnded := isBlankLine || bytes.HasSuffix(line, []byte("\n\n"))
 			isTerminalFrame := false
 			isFailureFrame := false
 			var failErr statusErr
@@ -903,7 +905,8 @@ func (e *KimiExecutor) executeResponsesStream(ctx context.Context, auth *cliprox
 					} else if isFailureFrame {
 						pendingFailureFrame = true
 						terminalFailureErr = failErr
-					} else if isBlankLine {
+					}
+					if frameEnded {
 						if pendingTerminalFrame {
 							terminalDelivered = true
 							pendingTerminalFrame = false
@@ -940,7 +943,8 @@ func (e *KimiExecutor) executeResponsesStream(ctx context.Context, auth *cliprox
 				terminalFailureErr = nil
 			} else if isFailureFrame {
 				terminalFailureErr = failErr
-			} else if isBlankLine {
+			}
+			if frameEnded {
 				if len(frameData) == 0 && openAICompatErrorEvent(frameEvent) && terminalFailureErr == nil {
 					terminalFailureErr = statusErr{code: http.StatusBadGateway, msg: "upstream error event ended without data"}
 				}
