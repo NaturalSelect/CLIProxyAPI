@@ -73,8 +73,10 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	// A cloaked request keeps the resolved conversation session across the fake
 	// user_id and the session header, even when the credential has no CLI profile.
 	claudeSessionID := ""
+	datePinSessionID := ""
 	if fp.ProfileClaudeCodeCLI || wirePolicy.Cloak {
-		claudeSessionID = helps.ClaudeAgentSessionUUIDForRequest(incomingHeaders, originalPayload, req.Payload, confirmedClaudeCode, opts.Metadata, req.Metadata)
+		datePinSessionID = helps.ClaudeDatePinSessionIDForRequest(incomingHeaders, originalPayload, req.Payload, confirmedClaudeCode, opts.Metadata, req.Metadata)
+		claudeSessionID = helps.ClaudeAgentSessionUUIDForRequestWithCredential(incomingHeaders, originalPayload, req.Payload, confirmedClaudeCode, auth, apiKey, opts.Metadata, req.Metadata)
 	}
 
 	continuityCtx := &helps.ClaudeContinuityContext{}
@@ -83,6 +85,9 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	ctx = helps.WithClaudeExecutionMetadata(ctx, helps.ClaudeRequestHasExecutionMetadata(opts.Metadata, req.Metadata))
 	if claudeSessionID != "" {
 		ctx = helps.WithClaudeSessionID(ctx, claudeSessionID)
+	}
+	if datePinSessionID != "" {
+		ctx = helps.WithClaudeDatePinSessionID(ctx, datePinSessionID)
 	}
 
 	webSearchSessionKey, webSearchTTL, webSearchLimit := e.claudeWebSearchResultCacheScope(ctx, auth, from, req, opts, originalPayload)

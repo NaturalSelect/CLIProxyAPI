@@ -438,7 +438,7 @@ func TestClaudeExecutorAdaptiveReplansOverLimitUserCacheControl(t *testing.T) {
 	}
 }
 
-func TestClaudeExecutor_PreservesResolvedSessionThroughCloakAndHeaders(t *testing.T) {
+func TestClaudeExecutor_KeepsOneSessionAcrossCloakAndHeaders(t *testing.T) {
 	t.Parallel()
 
 	var upstreamBody []byte
@@ -488,11 +488,9 @@ func TestClaudeExecutor_PreservesResolvedSessionThroughCloakAndHeaders(t *testin
 		t.Fatalf("upstream metadata.user_id = %q, want valid Claude Code JSON identity", upstreamUserID)
 	}
 	upstreamMetadataSessionID := ojson.Get(upstreamUserID, "session_id").String()
-	if upstreamMetadataSessionID != resolvedIdentity.SessionID {
-		t.Fatalf("upstream metadata session_id = %q, want %q", upstreamMetadataSessionID, resolvedIdentity.SessionID)
-	}
-	if upstreamSessionID != resolvedIdentity.SessionID {
-		t.Fatalf("upstream X-Claude-Code-Session-Id = %q, want %q", upstreamSessionID, resolvedIdentity.SessionID)
+	assertRFC4122UUIDv4(t, "upstream metadata session_id", upstreamMetadataSessionID)
+	if upstreamSessionID != upstreamMetadataSessionID {
+		t.Fatalf("upstream X-Claude-Code-Session-Id = %q, want it to match metadata session_id %q", upstreamSessionID, upstreamMetadataSessionID)
 	}
 }
 
