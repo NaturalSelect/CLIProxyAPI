@@ -2017,12 +2017,20 @@ func geminiToAntigravityDocForAuthWithFailover(doc *ojson.Doc, selection cliprox
 		if strings.TrimSpace(doc.Get("requestId").String()) == "" {
 			_ = doc.Set("requestId", generateImageGenRequestID())
 		}
-		if incomingSessionID != "" && authID != "" {
-			_ = doc.Set("request.sessionId", scopeIncomingAntigravitySessionID(authID, incomingSessionID, derivedSessionID))
+		if incomingSessionID != "" {
+			if authID != "" {
+				_ = doc.Set("request.sessionId", scopeIncomingAntigravitySessionID(authID, incomingSessionID, derivedSessionID))
+			} else {
+				_ = doc.Set("request.sessionId", helps.ScopeAntigravitySessionIDForAuth("", incomingSessionID))
+			}
 		}
 	case reqType == "web_search":
-		if incomingSessionID != "" && authID != "" {
-			_ = doc.Set("request.sessionId", scopeIncomingAntigravitySessionID(authID, incomingSessionID, derivedSessionID))
+		if incomingSessionID != "" {
+			if authID != "" {
+				_ = doc.Set("request.sessionId", scopeIncomingAntigravitySessionID(authID, incomingSessionID, derivedSessionID))
+			} else {
+				_ = doc.Set("request.sessionId", helps.ScopeAntigravitySessionIDForAuth("", incomingSessionID))
+			}
 		}
 	default:
 		incomingCascadeID := strings.TrimSpace(doc.Get("request.labels.cascade_id").String())
@@ -2040,6 +2048,9 @@ func geminiToAntigravityDocForAuthWithFailover(doc *ojson.Doc, selection cliprox
 			}
 			if sessionID == "" {
 				sessionID = incomingCascadeID
+			}
+			if sessionID != "" {
+				sessionID = helps.ScopeAntigravitySessionIDForAuth("", sessionID)
 			}
 		}
 		if sessionID == "" {
