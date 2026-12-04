@@ -4,14 +4,12 @@ import (
 	"context"
 	_ "embed"
 	"fmt"
-	"net/http"
 	"reflect"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/MoeForge/moego/json"
-	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -79,17 +77,6 @@ func currentModelsProxyURL() string {
 	modelsProxyURLMu.RLock()
 	defer modelsProxyURLMu.RUnlock()
 	return modelsProxyURL
-}
-
-// modelsHTTPClient returns the HTTP client used for remote catalog fetches.
-// It honors the proxy configured via SetModelsProxyURL and falls back to
-// http.DefaultClient when no usable proxy transport can be built.
-func modelsHTTPClient() *http.Client {
-	transport, _, errProxy := proxyutil.BuildHTTPTransport(currentModelsProxyURL())
-	if errProxy != nil || transport == nil {
-		return http.DefaultClient
-	}
-	return &http.Client{Transport: transport}
 }
 
 func init() {
