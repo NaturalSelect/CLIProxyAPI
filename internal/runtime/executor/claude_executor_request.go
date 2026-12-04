@@ -265,7 +265,7 @@ func claudeCodeCLIBetasForEntrypoint(body []byte, requested map[string]bool, oau
 	if advancedToolUse {
 		betas = append(betas, claudeAdvancedToolUseBeta)
 	}
-	if (!isQuotaProbe && !isProbeOrHelper) || requested[claudeToolProvenanceBeta] {
+	if !legacyWire && ((!isQuotaProbe && !isProbeOrHelper) || requested[claudeToolProvenanceBeta]) {
 		betas = append(betas, claudeToolProvenanceBeta)
 	}
 	if !claudeUsesLegacySystemReminder(body) && claudeIncludeMidConvClearAt(body, requested) {
@@ -1092,8 +1092,21 @@ func withClaudeAdvisorToolBeta(betas string) string {
 // claudeEntitlementError marks an upstream refusal that is a property of the
 // request shape combined with the account's entitlements, not of the credential's
 // health. The auth manager must neither rotate nor cool down on these.
+// NOTE: Embedding statusErr would promote Headers() and let the unified rate-limit headers cool the credential.
 type claudeEntitlementError struct {
-	statusErr
+	refusal statusErr
+}
+
+func (e claudeEntitlementError) Error() string {
+	return e.refusal.Error()
+}
+
+func (e claudeEntitlementError) StatusCode() int {
+	return e.refusal.StatusCode()
+}
+
+func (e claudeEntitlementError) RetryAfter() *time.Duration {
+	return e.refusal.RetryAfter()
 }
 
 func (claudeEntitlementError) IsRequestScoped() bool {
@@ -1181,7 +1194,8 @@ func classifyClaudeUpstreamErrorWithCooling(statusCode int, headers http.Header,
 			}
 		}
 		if claudeBodyIndicatesFastModeCredits(body) {
-			return claudeEntitlementError{err}
+			err.headers = nil
+			return claudeEntitlementError{refusal: err}
 		}
 		// Ordinary model-level Claude 429 (not a unified 5h/7d rejection)
 		return &claudeRateLimitError{
