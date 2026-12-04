@@ -36,6 +36,11 @@ type responsesWebsocketForwardOptions struct {
 	websocketOwned func() bool
 	// timingTurn records downstream latency stages for this turn when set.
 	timingTurn *requestlogging.RequestTimingTurn
+	// canComplete reports whether the upstream producer supports early
+	// delivery acknowledgment after writing response.completed.
+	canComplete func() bool
+	// clientDisconnected reports whether the downstream WebSocket reader closed.
+	clientDisconnected func() bool
 }
 
 func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
@@ -136,6 +141,18 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 		return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), errMsg, errTerminate
 	}
 
+	handleContextDone := func() ([]byte, string, []string, *interfaces.ErrorMessage, error) {
+		cause := context.Cause(c.Request.Context())
+		if completed && (opts.duplexStream == nil || !opts.duplexStream()) {
+			cancel(nil)
+		} else if opts.clientDisconnected != nil && opts.clientDisconnected() {
+			cancel(context.Canceled)
+		} else {
+			cancel(cause)
+		}
+		return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), nil, cause
+	}
+
 	for {
 		select {
 		case interruptPayload := <-localFrames:
@@ -156,9 +173,7 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 			markDownstreamCommitted()
 			return completeResponsesWebsocketLocalInterrupt(writer, wsTimelineLog, cancel, interruptPayload, outputItemsByIndex, outputItemsFallback, pendingToolCallIDs)
 		case <-c.Request.Context().Done():
-			cause := context.Cause(c.Request.Context())
-			cancel(cause)
-			return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), nil, cause
+			return handleContextDone()
 		case errMsg, ok := <-errs:
 			if !ok {
 				errs = nil
@@ -196,6 +211,9 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 					return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), nil, websocket.ErrCloseSent
 				}
 				if !completed {
+					if c != nil && c.Request != nil && c.Request.Context().Err() != nil {
+						return handleContextDone()
+					}
 					errMsg := &interfaces.ErrorMessage{
 						StatusCode: http.StatusRequestTimeout,
 						Error:      fmt.Errorf("stream closed before response.completed"),
@@ -236,6 +254,7 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 			}
 
 			payloads := websocketJSONPayloadsFromChunk(chunk)
+			sawCompletionEvent := false
 			for i := range payloads {
 				eventType := ojson.GetBytesNoCopy(payloads[i], "type").String()
 				if eventType == "response.subscription_usage" ||
@@ -295,6 +314,9 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 					// the client socket here would block the follow-up request.
 					completed = true
 					turnEnded = true
+					if isResponsesWebsocketCompletionEvent(eventType) {
+						sawCompletionEvent = true
+					}
 					completedOutput = responseCompletedOutputFromPayload(payloads[i], outputItemsByIndex, outputItemsFallback)
 					completedResponseID = responseCompletedIDFromPayload(payloads[i])
 				} else if eventType == "response.failed" {
@@ -368,6 +390,13 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 					// after a completion, so the loop must keep draining.
 					opts.timingTurn.MarkOnce(requestlogging.TimingStageDownstreamCompleted, requestlogging.RequestTimingEventDetails{Outcome: eventType})
 				}
+			}
+			if sawCompletionEvent && (opts.duplexStream == nil || !opts.duplexStream()) && opts.canComplete != nil && opts.canComplete() {
+				if pendingErrMsg, hasPending := handlers.PendingStreamError(errs); hasPending {
+					return handleErr(pendingErrMsg)
+				}
+				cancel(nil)
+				return completedOutput, completedResponseID, sortedStringSet(pendingToolCallIDs), nil, nil
 			}
 		}
 	}
