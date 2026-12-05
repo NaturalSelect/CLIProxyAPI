@@ -4967,9 +4967,7 @@ func enforceCacheControlLimitDoc(doc *ojson.Doc, maxBlocks int) bool {
 		return false
 	}
 
-	thread := doc.Get("thread")
-	if thread.Exists() && thread.Type != ojson.Null && maxBlocks > 0 {
-		// Anthropic reserves one cache breakpoint for thread continuation.
+	if helps.ClaudeThreadReservesBreakpoint(doc.Get("thread")) && maxBlocks > 0 {
 		maxBlocks--
 	}
 

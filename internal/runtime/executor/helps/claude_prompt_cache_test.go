@@ -326,6 +326,62 @@ func TestPlanClaudePromptCacheReservesSlotForAutomaticHistory(t *testing.T) {
 	}
 }
 
+func TestPlanClaudePromptCacheReservesSlotForThread(t *testing.T) {
+	tests := []struct {
+		name         string
+		thread       string
+		capabilities ClaudePromptCacheCapabilities
+		wantTotal    int
+	}{
+		{
+			name:         "official anthropic with thread",
+			thread:       `{"type":"create"}`,
+			capabilities: ClaudePromptCacheCapabilities{AutomaticHistory: true, ExplicitHistory: true},
+			wantTotal:    ClaudePromptCacheMaxBreakpoints - 1,
+		},
+		{
+			name:         "official anthropic with null thread",
+			thread:       `null`,
+			capabilities: ClaudePromptCacheCapabilities{AutomaticHistory: true, ExplicitHistory: true},
+			wantTotal:    ClaudePromptCacheMaxBreakpoints,
+		},
+		{
+			name:         "official anthropic without thread",
+			capabilities: ClaudePromptCacheCapabilities{AutomaticHistory: true, ExplicitHistory: true},
+			wantTotal:    ClaudePromptCacheMaxBreakpoints,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			payload := buildClaudePromptCacheTestPayload([]string{"Read", "Bash"}, false)
+			if tt.thread != "" {
+				var errSet error
+				payload, errSet = ojson.SetRawBytes(payload, "thread", []byte(tt.thread))
+				if errSet != nil {
+					t.Fatalf("set thread: %v", errSet)
+				}
+			}
+
+			plannedPayload, plan := NewClaudePromptCacheRuntime().PlanClaudePromptCache("thread-scope", payload, tt.capabilities)
+
+			if plan == nil {
+				t.Fatal("PlanClaudePromptCache() plan = nil")
+			}
+			locations, invalidPaths := collectClaudeCacheBreakpoints(plannedPayload)
+			if len(invalidPaths) != 0 {
+				t.Fatalf("invalid cache-control paths = %v, want none", invalidPaths)
+			}
+			total := len(locations)
+			if isValidClaudeCacheControl(ojson.GetBytes(plannedPayload, "cache_control")) {
+				total++
+			}
+			if total != tt.wantTotal {
+				t.Fatalf("total cache_control blocks = %d, want %d (payload: %s)", total, tt.wantTotal, plannedPayload)
+			}
+		})
+	}
+}
+
 func TestClaudePromptCacheAggregateUsageDoesNotConfirmEveryPrefix(t *testing.T) {
 	runtime := NewClaudePromptCacheRuntime()
 	currentTime := time.Date(2026, time.July, 10, 12, 0, 0, 0, time.UTC)

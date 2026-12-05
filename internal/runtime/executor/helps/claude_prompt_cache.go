@@ -34,6 +34,13 @@ const (
 	claudePromptCachePrefixFingerprintV1   = "claude-prompt-cache-prefix-v1"
 )
 
+// ClaudeThreadReservesBreakpoint reports whether a request's thread value holds
+// back one of the cache breakpoints for itself.
+// NOTE: Anthropic reserves one cache breakpoint for thread continuation.
+func ClaudeThreadReservesBreakpoint(thread ojson.Result) bool {
+	return thread.Exists() && thread.Type != ojson.Null
+}
+
 // ClaudePromptCacheCapabilities describes cache-control support for one upstream.
 type ClaudePromptCacheCapabilities struct {
 	AutomaticHistory bool
@@ -320,6 +327,9 @@ func (runtime *ClaudePromptCacheRuntime) PlanClaudePromptCache(
 	// "A maximum of 4 blocks with cache_control may be provided").
 	existingBudget := ClaudePromptCacheMaxBreakpoints
 	if capabilities.AutomaticHistory {
+		existingBudget--
+	}
+	if ClaudeThreadReservesBreakpoint(ojson.GetBytes(payload, "thread")) {
 		existingBudget--
 	}
 	selectedExisting := selectExistingClaudeBreakpoints(existingLocations, existingBudget)
