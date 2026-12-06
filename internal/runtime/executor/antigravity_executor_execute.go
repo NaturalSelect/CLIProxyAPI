@@ -1114,6 +1114,7 @@ claudeLegLoop:
 			legUsageRaw          []byte
 			legContinuationToken string
 			legSawContinuation   bool
+			legSawTerminalFinish bool
 			legLastPayload       []byte
 		)
 		legRetried401 := false
@@ -1334,6 +1335,7 @@ claudeLegLoop:
 			legUsageRaw = nil
 			legContinuationToken = ""
 			legSawContinuation = false
+			legSawTerminalFinish = false
 			legLastPayload = nil
 			sseJSON = helps.NewSSEJSONAssembler(streamScannerBuffer)
 			scanner := bufio.NewScanner(httpResp.Body)
@@ -1450,12 +1452,18 @@ claudeLegLoop:
 					if rawUsage := helps.ExtractAntigravityUsageMetadataRaw(payload); len(rawUsage) > 0 {
 						legUsageRaw = rawUsage
 					}
-					tok, isCont := helps.ExtractAntigravityContinuationToken(payload)
-					if tok != "" {
-						legContinuationToken = tok
-					}
-					if isCont {
-						legSawContinuation = true
+					if helps.HasTerminalAntigravityFinishReason(payload) {
+						legSawTerminalFinish = true
+						legSawContinuation = false
+						legContinuationToken = ""
+					} else if !legSawTerminalFinish {
+						tok, isCont := helps.ExtractAntigravityContinuationToken(payload)
+						if tok != "" {
+							legContinuationToken = tok
+						}
+						if isCont {
+							legSawContinuation = true
+						}
 					}
 					if len(legPendingPayload) > 0 && geminiPayloadHasContentParts(payload) {
 						reporter.ObserveResponseModel(legPendingPayload)
@@ -1807,9 +1815,23 @@ func (e *AntigravityExecutor) convertStreamChunksToNonStream(chunks [][]byte) []
 			cand0.ForEach(func(ck, cv ojson.Result) bool {
 				switch ck.String() {
 				case "finishReason", "finish_reason":
-					if cv.String() != "" {
-						finishReason = cv.String()
+					if cv.Type != ojson.String && cv.Type != ojson.Number {
+						break
 					}
+					val := strings.TrimSpace(cv.String())
+					if cv.Type == ojson.Number && cv.Float() == 0 {
+						val = "0"
+					}
+					if val == "" {
+						break
+					}
+					if helps.IsNonTerminalAntigravityFinishReason(val) {
+						if strings.EqualFold(val, "CONTINUATION") && (finishReason == "" || helps.IsNonTerminalAntigravityFinishReason(finishReason)) {
+							finishReason = val
+						}
+						break
+					}
+					finishReason = val
 				case "continuationToken":
 					if frameContToken == "" {
 						if trimmedTok := strings.TrimSpace(cv.String()); trimmedTok != "" {
@@ -1859,7 +1881,11 @@ func (e *AntigravityExecutor) convertStreamChunksToNonStream(chunks [][]byte) []
 						cv.ForEach(func(ctk, ctv ojson.Result) bool {
 							switch ctk.String() {
 							case "role":
-								role = ctv.String()
+								if ctv.Type == ojson.String {
+									if trimmedRole := strings.TrimSpace(ctv.String()); trimmedRole != "" {
+										role = trimmedRole
+									}
+								}
 							case "parts":
 								partsResult = ctv
 								if !isFallbackRoot {
@@ -2045,8 +2071,12 @@ func (e *AntigravityExecutor) convertStreamChunksToNonStream(chunks [][]byte) []
 	}
 	if finishReason != "" {
 		_ = templateDoc.Set("candidates.0.finishReason", finishReason)
+	} else {
+		_ = templateDoc.Delete("candidates.0.finishReason")
 	}
-	if continuationToken != "" {
+	if finishReason != "" && !helps.IsNonTerminalAntigravityFinishReason(finishReason) {
+		_ = templateDoc.Delete("candidates.0.continuationToken")
+	} else if continuationToken != "" {
 		_ = templateDoc.Set("candidates.0.continuationToken", continuationToken)
 	}
 	if groundingMetadataRaw != "" && (groundingMetadataNonEmpty || !templateDoc.Get("candidates.0.groundingMetadata").Exists()) {
