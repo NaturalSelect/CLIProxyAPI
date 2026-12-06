@@ -752,7 +752,7 @@ func (e *CodexWebsocketsExecutor) streamCodexDuplex(
 						thinking.StripConfigurationUpdatesDoc(steerDoc)
 					}
 					helps.ApplyCodexIdentityConfuseDoc(e.cfg, auth, steerReq.Payload, steerDoc)
-					steerCtx := helps.WithPayloadFinalizer(streamCtx, helps.NewPayloadFinalizer(e.cfg, "codex-websockets", thinking.ParseSuffix(req.Model).ModelName, "codex", "", steerReq.Payload, steerReq, steerOpts))
+					steerCtx := helps.WithPayloadFinalizer(streamCtx, helps.NewPayloadFinalizer(e.cfg, "codex-websockets", thinking.ParseSuffix(req.Model).ModelName, "codex", "", steerReq.Payload, steerReq, steerOpts, auth))
 					helps.FinalizePayloadDoc(steerCtx, steerDoc)
 					_ = steerDoc.Set("type", "response.steer")
 					parent := strings.Clone(steerDoc.Get("previous_response_id").String())
