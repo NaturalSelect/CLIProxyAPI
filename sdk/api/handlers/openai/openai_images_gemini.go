@@ -30,7 +30,7 @@ type geminiImagesRequest struct {
 
 func isGeminiImagesModel(model string) bool {
 	base := imagesModelBase(model)
-	return strings.HasPrefix(base, "gemini-") && strings.Contains(base, "-image")
+	return strings.HasPrefix(base, "gemini-") && (strings.Contains(base, "-image") || strings.Contains(base, "nano-banana"))
 }
 
 func geminiImagesAspectRatio(size string, aspectRatio string) string {

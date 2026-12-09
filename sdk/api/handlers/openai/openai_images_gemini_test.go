@@ -91,6 +91,10 @@ func TestIsGeminiImagesModel(t *testing.T) {
 		"gemini-3.1-flash-image",
 		"foo/gemini-2.5-flash-image",
 		"Gemini-2.5-Flash-Image",
+		"gemini-nano-banana-3",
+		"gemini-nano-banana-2.1",
+		"foo/gemini-nano-banana-3",
+		"Gemini-Nano-Banana-3",
 	} {
 		if !isGeminiImagesModel(model) {
 			t.Fatalf("expected %s to be a Gemini images model", model)
@@ -98,6 +102,7 @@ func TestIsGeminiImagesModel(t *testing.T) {
 	}
 	for _, model := range []string{
 		"gemini-2.5-flash",
+		"nano-banana-3",
 		"gpt-image-2",
 		"imagen-4.0-generate-001",
 		"grok-imagine-image",
