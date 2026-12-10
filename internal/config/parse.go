@@ -179,6 +179,7 @@ func (cfg *Config) sanitizeStartupConfig() {
 	cfg.SanitizeClaudeKeys()
 	cfg.SanitizeAntigravity()
 	cfg.SanitizeDevin()
+	cfg.SanitizeGoogleUltra()
 	cfg.SanitizeOpenAICompatibility()
 	cfg.SanitizeAPIKeyModelRules()
 	cfg.OAuthExcludedModels = NormalizeOAuthExcludedModels(cfg.OAuthExcludedModels)
