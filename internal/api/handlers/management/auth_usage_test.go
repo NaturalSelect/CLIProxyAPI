@@ -197,6 +197,83 @@ func TestListAuthFileUsage_CodexMapsSecondaryToWeeklyAndPrimaryToFiveHour(t *tes
 	}
 }
 
+func TestListAuthFileUsage_CodexClassifiesWindowsByDuration(t *testing.T) {
+	t.Parallel()
+	gin.SetMode(gin.TestMode)
+
+	testCases := []struct {
+		name       string
+		rateLimits map[string]any
+		want7d     int
+		want5h     int
+	}{
+		{
+			name: "weekly-only account reports the weekly window as primary",
+			rateLimits: map[string]any{
+				"primary_used_percent":   37,
+				"primary_window_minutes": 10080,
+				"primary_reset_at":       "2026-10-10T08:23:29Z",
+			},
+			want7d: 37,
+			want5h: -1,
+		},
+		{
+			name: "short and weekly windows keep their own slots",
+			rateLimits: map[string]any{
+				"primary_used_percent":     3,
+				"primary_window_minutes":   300,
+				"primary_reset_at":         "2026-10-05T22:20:31Z",
+				"secondary_used_percent":   41,
+				"secondary_window_minutes": 10080,
+				"secondary_reset_at":       "2026-10-10T08:23:29Z",
+			},
+			want7d: 41,
+			want5h: 3,
+		},
+		{
+			name: "primary without duration stays the short window",
+			rateLimits: map[string]any{
+				"primary_used_percent": 8,
+				"primary_reset_at":     "2026-10-05T22:20:31Z",
+			},
+			want7d: -1,
+			want5h: 8,
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			manager := coreauth.NewManager(nil, &coreauth.BalancedHashSelector{}, nil)
+			auth := &coreauth.Auth{ID: "auth-codex-1", Provider: "codex", FileName: "codex-1.json", RateLimits: testCase.rateLimits}
+			if _, err := manager.Register(context.Background(), auth); err != nil {
+				t.Fatalf("register auth: %v", err)
+			}
+
+			usage := listAuthFileUsage(t, manager)
+			if len(usage) != 1 {
+				t.Fatalf("len(usage) = %d, want 1: %+v", len(usage), usage)
+			}
+			assertUsageWindowPercent(t, usage[0], "usage_7d", testCase.want7d)
+			assertUsageWindowPercent(t, usage[0], "usage_5h", testCase.want5h)
+		})
+	}
+}
+
+// assertUsageWindowPercent checks entry[key].percent equals want, or that the
+// window is absent when want is -1.
+func assertUsageWindowPercent(t *testing.T, entry map[string]any, key string, want int) {
+	t.Helper()
+	window, present := entry[key].(map[string]any)
+	if want == -1 {
+		if present {
+			t.Fatalf("%s = %+v, want it absent", key, entry[key])
+		}
+		return
+	}
+	if !present || int(window["percent"].(float64)) != want {
+		t.Fatalf("%s = %+v, want percent %d", key, entry[key], want)
+	}
+}
+
 // listAuthFileUsage calls ListAuthFileUsage through the HTTP handler and
 // decodes the "usage" array, exercising sorting and JSON encoding along with
 // buildAuthUsageEntries.

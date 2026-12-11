@@ -70,16 +70,39 @@ func buildAuthUsageEntries(auth *coreauth.Auth) []gin.H {
 			rateLimitWindow(auth.RateLimits, "5h_utilization", "5h_reset"))
 		return append(entries, claudeGroupUsageEntries(auth, name)...)
 	case "codex":
-		// Codex's "primary" window is the short (5h) window and "secondary" is
-		// the long (7d) window.
-		return authUsageEntrySlice(auth, name,
-			rateLimitWindow(auth.RateLimits, "secondary_used_percent", "secondary_reset_at"),
-			rateLimitWindow(auth.RateLimits, "primary_used_percent", "primary_reset_at"))
+		window7d, window5h := splitCodexUsageWindows(auth.RateLimits)
+		return authUsageEntrySlice(auth, name, window7d, window5h)
 	case "antigravity":
 		return antigravityUsageEntries(auth, name)
 	default:
 		return nil
 	}
+}
+
+// codexWeeklyWindowMinutes is the shortest window duration reported as the 7d window.
+const codexWeeklyWindowMinutes = 7 * 24 * 60
+
+// splitCodexUsageWindows assigns Codex's primary and secondary windows to the 7d
+// and 5h slots by their reported duration. Accounts that only have a weekly
+// limit report it as the primary window, so the slot name cannot be trusted.
+// NOTE: Without a reported duration, primary is the 5h window and secondary is the 7d window.
+func splitCodexUsageWindows(snapshot map[string]any) (window7d, window5h gin.H) {
+	for _, prefix := range []string{"primary", "secondary"} {
+		window := rateLimitWindow(snapshot, prefix+"_used_percent", prefix+"_reset_at")
+		if window == nil {
+			continue
+		}
+		isWeekly := prefix == "secondary"
+		if minutes, ok := rateLimitInt(snapshot, prefix+"_window_minutes"); ok {
+			isWeekly = minutes >= codexWeeklyWindowMinutes
+		}
+		if isWeekly {
+			window7d = window
+		} else {
+			window5h = window
+		}
+	}
+	return window7d, window5h
 }
 
 // authUsageEntrySlice builds the single Claude/Codex usage entry, wrapped in a
