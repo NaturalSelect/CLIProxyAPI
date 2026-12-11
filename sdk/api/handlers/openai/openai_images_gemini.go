@@ -30,7 +30,10 @@ type geminiImagesRequest struct {
 
 func isGeminiImagesModel(model string) bool {
 	base := imagesModelBase(model)
-	return strings.HasPrefix(base, "gemini-") && (strings.Contains(base, "-image") || strings.Contains(base, "nano-banana"))
+	if strings.HasPrefix(base, "gemini-") && (strings.Contains(base, "-image") || strings.Contains(base, "nano-banana")) {
+		return true
+	}
+	return supportsGeminiImagesResponses(model)
 }
 
 func geminiImagesAspectRatio(size string, aspectRatio string) string {
@@ -95,13 +98,6 @@ func geminiImagesOptionsFromJSON(rawJSON []byte) (aspectRatio string, imageSize 
 		count = v.Int()
 	}
 	return aspectRatio, imageSize, clampGeminiImagesN(count)
-}
-
-func geminiImagesMaskFromJSON(rawJSON []byte) string {
-	if mask := ojson.GetBytes(rawJSON, "mask"); mask.Type == ojson.String {
-		return strings.TrimSpace(mask.String())
-	}
-	return strings.TrimSpace(ojson.GetBytes(rawJSON, "mask.image_url").String())
 }
 
 func firstNonEmpty(values ...string) string {
@@ -232,7 +228,12 @@ func (h *OpenAIAPIHandler) executeGeminiImages(ctx context.Context, r geminiImag
 	return buildGeminiImagesPayload(all, promptTokens, completionTokens), firstHeaders, nil
 }
 
-func (h *OpenAIAPIHandler) handleGeminiImages(c *gin.Context, r geminiImagesRequest, responseFormat string, streamPrefix string, stream bool) {
+func (h *OpenAIAPIHandler) handleGeminiChatImages(c *gin.Context, r geminiImagesRequest, toolJSON []byte, responseFormat, streamPrefix string, stream bool) {
+	r.AspectRatio, r.ImageSize, r.N = geminiImagesOptionsFromJSON(toolJSON)
+	r.Mask = ojson.GetBytesNoCopy(toolJSON, "input_image_mask.image_url").String()
+	if !validateGeminiImagesEditInputs(c, r) {
+		return
+	}
 	execute := func(ctx context.Context) ([]byte, http.Header, *interfaces.ErrorMessage) {
 		return h.executeGeminiImages(ctx, r)
 	}
