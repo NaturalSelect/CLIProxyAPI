@@ -106,9 +106,9 @@ type Result struct {
 	// ResponseHeaders carries the upstream HTTP response headers observed for this
 	// result, when available, for passive usage/rate-limit header extraction.
 	ResponseHeaders http.Header
-	// ObservedAt marks when ResponseHeaders was received; used to discard
+	// ResponseHeadersObservedAt marks when ResponseHeaders was received; used to discard
 	// out-of-order updates from slower concurrent requests against the same auth.
-	ObservedAt time.Time
+	ResponseHeadersObservedAt time.Time
 	// Options carries execution request options (headers, metadata, etc.) for result tracking.
 	Options cliproxyexecutor.Options
 	// SkipQuotaObservation reports that this result must not replace the last
@@ -130,6 +130,10 @@ type Result struct {
 	CredentialVersion uint64
 	// RegistrationEpoch captures the registration epoch under which the request was executed.
 	RegistrationEpoch uint64
+	// StartedAt identifies the dispatch that produced timestamped feedback.
+	StartedAt time.Time
+	// ObservedAt is the original feedback time if supplied by a remote executor.
+	ObservedAt time.Time
 	// ExecutionSeq is the manager-local monotonic sequence assigned when the
 	// execution was dispatched upstream. It orders in-flight executions so a
 	// success dispatched before a cooldown was recorded cannot clear that
