@@ -1343,6 +1343,9 @@ type CodexKey struct {
 	// An omitted value enables the transport; set it to false to force an HTTP upstream.
 	Websockets *bool `yaml:"websockets,omitempty" json:"websockets,omitempty"`
 
+	// HTTPToWebsockets routes non-websocket (HTTP) downstream requests through the Codex upstream websocket transport.
+	HTTPToWebsockets bool `yaml:"http-to-websockets,omitempty" json:"http-to-websockets,omitempty"`
+
 	// AlphaSearch allows this Codex API key to serve the Alpha Search endpoint.
 	AlphaSearch bool `yaml:"alpha-search,omitempty" json:"alpha-search,omitempty"`
 

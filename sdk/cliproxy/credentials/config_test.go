@@ -36,15 +36,17 @@ func TestStripRenewalSecretsRemovesDeviceProof(t *testing.T) {
 }
 
 func TestReprojectExplicitFalseClearsLegacyAttributes(t *testing.T) {
-	for _, tt := range []struct{ provider, field, attr string }{
-		{"vertex", "stream-function-call-arguments", "stream_function_call_arguments"},
-		{"vertex", "interactions", "interactions"},
-		{"gemini", "allow-vertex-signatures", "allow_vertex_signatures"},
-		{"claude", "rebuild-mid-system-message", "rebuild_mid_system_message"},
-		{"claude", "native-tool-search", "native_tool_search"},
-		{"claude", "experimental-cch-signing", "experimental_cch_signing"},
-		{"codex", "alpha-search", "codex_alpha_search"},
-		{"codex", "websockets", "websockets"},
+	for _, tt := range []struct{ provider, field, attr, want string }{
+		{"vertex", "stream-function-call-arguments", "stream_function_call_arguments", ""},
+		{"vertex", "interactions", "interactions", ""},
+		{"gemini", "allow-vertex-signatures", "allow_vertex_signatures", ""},
+		{"claude", "rebuild-mid-system-message", "rebuild_mid_system_message", ""},
+		{"claude", "native-tool-search", "native_tool_search", ""},
+		{"claude", "experimental-cch-signing", "experimental_cch_signing", ""},
+		{"codex", "alpha-search", "codex_alpha_search", ""},
+		// NOTE: Websockets default to enabled, so an explicit false must stay visible.
+		{"codex", "websockets", "websockets", "false"},
+		{"codex", "http-to-websockets", "http_to_websockets", ""},
 	} {
 		t.Run(tt.field, func(t *testing.T) {
 			old := map[string]any{tt.field: true}
@@ -58,7 +60,7 @@ func TestReprojectExplicitFalseClearsLegacyAttributes(t *testing.T) {
 			if err := DispatchOptions(tt.provider, options, attrs, meta, nil); err != nil {
 				t.Fatal(err)
 			}
-			if attrs[tt.attr] != "" || attrs["other"] != "preserve" || old[tt.field] != true || options[tt.field] != false {
+			if attrs[tt.attr] != tt.want || attrs["other"] != "preserve" || old[tt.field] != true || options[tt.field] != false {
 				t.Fatalf("stale attribute or source mutation: %v", attrs)
 			}
 		})
