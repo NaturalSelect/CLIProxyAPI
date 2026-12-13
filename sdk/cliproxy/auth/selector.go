@@ -19,7 +19,6 @@ import (
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
 	"github.com/MoeForge/moego/regexp"
-	"github.com/router-for-me/CLIProxyAPI/v8/internal/credentialweight"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/logging"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
@@ -808,24 +807,8 @@ func authPriority(auth *Auth) int {
 }
 
 func authWeight(auth *Auth) int64 {
-	if auth == nil {
-		return credentialweight.Default
-	}
-	if rawWeight, ok := auth.Attributes[AttributeWeight]; ok && strings.TrimSpace(rawWeight) != "" {
-		weight, errParse := credentialweight.ParseString(rawWeight)
-		if errParse != nil {
-			return 0
-		}
-		return weight
-	}
-	if rawWeight, ok := auth.Metadata[AttributeWeight]; ok {
-		weight, errParse := credentialweight.ParseValue(rawWeight)
-		if errParse != nil {
-			return 0
-		}
-		return weight
-	}
-	return credentialweight.Default
+	weight, _ := auth.RoutingWeight()
+	return weight
 }
 
 func canonicalModelKey(model string) string {
