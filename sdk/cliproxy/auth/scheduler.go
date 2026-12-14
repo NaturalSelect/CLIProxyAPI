@@ -729,7 +729,7 @@ func (s *authScheduler) mixedUnavailableErrorLocked(providers []string, model st
 	var earliestClaudeTime time.Time
 	var earliestClaudeID string
 	var earliestClaudeSignals map[string]string
-	var blockingReasons unavailableReasonCounts
+	var blockingReasons CredentialBlockingSummary
 
 	for _, providerKey := range providers {
 		providerState := s.providers[providerKey]
@@ -744,7 +744,7 @@ func (s *authScheduler) mixedUnavailableErrorLocked(providers []string, model st
 		total += localTotal
 		cooldownCount += localCooldownCount
 		unauthorizedCount += localUnauthorizedCount
-		blockingReasons.add(shard.blockingReasonsLocked(model, now, predicate))
+		blockingReasons.Merge(shard.blockingReasonsLocked(model, now, predicate))
 		if !localEarliest.IsZero() && (earliest.IsZero() || localEarliest.Before(earliest)) {
 			earliest = localEarliest
 		}
@@ -810,7 +810,7 @@ func (s *authScheduler) mixedUnavailableErrorLocked(providers []string, model st
 			HTTPStatus: http.StatusServiceUnavailable,
 		}, terminalCause)
 	}
-	return newAuthUnavailableErrorWithCauseAndSummary(earliest, now, lastCandidateErr, blockingReasons.summary())
+	return newAuthUnavailableErrorWithCauseAndSummary(earliest, now, lastCandidateErr, blockingReasons.BlockingSummary())
 }
 
 func wrapImageGenerationNoCandidateError(err error, eligibility authSelectionEligibility, tried map[string]struct{}, hasDisabledCandidate func() bool) error {
@@ -1621,11 +1621,11 @@ func (m *modelScheduler) unavailableErrorLocked(provider, model string, predicat
 		}, terminalCause)
 	}
 	blockingReasons := m.blockingReasonsLocked(model, now, predicate)
-	return newAuthUnavailableErrorWithCauseAndSummary(earliest, now, lastCandidateErr, blockingReasons.summary())
+	return newAuthUnavailableErrorWithCauseAndSummary(earliest, now, lastCandidateErr, blockingReasons.BlockingSummary())
 }
 
-func (m *modelScheduler) blockingReasonsLocked(model string, now time.Time, predicate func(*scheduledAuth) bool) unavailableReasonCounts {
-	var counts unavailableReasonCounts
+func (m *modelScheduler) blockingReasonsLocked(model string, now time.Time, predicate func(*scheduledAuth) bool) CredentialBlockingSummary {
+	var counts CredentialBlockingSummary
 	if m == nil {
 		return counts
 	}
@@ -1645,7 +1645,7 @@ func (m *modelScheduler) blockingReasonsLocked(model string, now time.Time, pred
 		if existingModelState(entry.auth, checkModel) == nil && m.modelKey != "" {
 			checkModel = m.modelKey
 		}
-		counts.recordCandidate(nil, entry.auth, checkModel, now)
+		counts.RecordCandidate(nil, entry.auth, checkModel, now)
 	}
 	return counts
 }
