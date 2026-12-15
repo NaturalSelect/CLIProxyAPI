@@ -621,16 +621,13 @@ upstream:
     # When true, return original model IDs in Anthropic model list responses instead of cloaked IDs.
     disable-cloaking-model-list: false
 
-    # Compress request bodies sent to api.anthropic.com with gzip, as Claude Code 2.1.300+ does.
-    # Only gzip is accepted there; zstd, br and deflate are rejected with HTTP 400. Other base URLs
-    # are never compressed. A 415, a 400/403 without an Anthropic request-id header (a middlebox),
-    # or a 400 saying the request body is not valid JSON is retried once with an uncompressed body.
+    # Compress request bodies of 4096 bytes or more sent to https://api.anthropic.com
+    # with gzip, matching Claude Code; gzip is the only request encoding Anthropic
+    # accepts (zstd is rejected with 400, br with 415). Custom base URLs (Kimi,
+    # gateways) are never compressed, and payloads that do not shrink stay plaintext.
+    # A 415, or a 400 whose error names the encoding, is retried once uncompressed.
     # Default: false.
     upstream-request-compression: false
-    # Request bodies smaller than this many bytes are sent uncompressed. Default: 4096.
-    upstream-request-compression-min-bytes: 4096
-    # gzip level 1-9 for compressed request bodies; higher compresses more and costs more CPU. Default: 1.
-    upstream-request-compression-level: 1
 
     # Claude prompt-cache planning.
     prompt-cache:

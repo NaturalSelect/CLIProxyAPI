@@ -146,28 +146,8 @@ type ClaudeConfig struct {
 	// (such as entrypoint flavor and optional top-level system-prompt prefix).
 	// Per-credential auth attributes and per-key cloak blocks override these values.
 	Cloak ClaudeCloakDefaults `yaml:"cloak,omitempty" json:"cloak,omitempty"`
-	// UpstreamRequestCompression enables gzip request bodies for api.anthropic.com.
-	// Anthropic accepts gzip only; other encodings are rejected with HTTP 400.
+	// UpstreamRequestCompression enables gzip request bodies for https://api.anthropic.com.
 	UpstreamRequestCompression bool `yaml:"upstream-request-compression" json:"upstream-request-compression"`
-	// UpstreamRequestCompressionMinBytes defaults to 4096 when zero or negative.
-	UpstreamRequestCompressionMinBytes int `yaml:"upstream-request-compression-min-bytes,omitempty" json:"upstream-request-compression-min-bytes,omitempty"`
-	// NOTE: gzip level 1-9; zero or out-of-range uses 1.
-	UpstreamRequestCompressionLevel int `yaml:"upstream-request-compression-level,omitempty" json:"upstream-request-compression-level,omitempty"`
-}
-
-// RequestCompressionMinBytes returns the minimum request size eligible for compression.
-func (c *ClaudeConfig) RequestCompressionMinBytes() int {
-	if c == nil || c.UpstreamRequestCompressionMinBytes <= 0 {
-		return 4096
-	}
-	return c.UpstreamRequestCompressionMinBytes
-}
-
-func (c *ClaudeConfig) RequestCompressionLevel() int {
-	if c == nil {
-		return gzip.BestSpeed
-	}
-	return effectiveGzipRequestCompressionLevel(c.UpstreamRequestCompressionLevel)
 }
 
 func effectiveGzipRequestCompressionLevel(level int) int {
