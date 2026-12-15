@@ -412,6 +412,10 @@ func (c *ClaudeAuth) parseCodeAndState(code string) (parsedCode, parsedState str
 //   - *ClaudeAuthBundle: The complete authentication bundle with tokens
 //   - error: An error if token exchange fails
 func (o *ClaudeAuth) ExchangeCodeForTokens(ctx context.Context, code, state string, pkceCodes *PKCECodes) (*ClaudeAuthBundle, error) {
+	return o.exchangeCodeForTokensWithRedirect(ctx, code, state, RedirectURI, pkceCodes, true)
+}
+
+func (o *ClaudeAuth) exchangeCodeForTokensWithRedirect(ctx context.Context, code, state, redirectURI string, pkceCodes *PKCECodes, inspectAccount bool) (*ClaudeAuthBundle, error) {
 	if pkceCodes == nil {
 		return nil, fmt.Errorf("PKCE codes are required for token exchange")
 	}
@@ -423,7 +427,7 @@ func (o *ClaudeAuth) ExchangeCodeForTokens(ctx context.Context, code, state stri
 	reqBody := authorizationCodeExchangeRequest{
 		GrantType:    "authorization_code",
 		Code:         newCode,
-		RedirectURI:  RedirectURI,
+		RedirectURI:  redirectURI,
 		ClientID:     ClientID,
 		CodeVerifier: pkceCodes.CodeVerifier,
 		State:        state,
@@ -493,24 +497,26 @@ func (o *ClaudeAuth) ExchangeCodeForTokens(ctx context.Context, code, state stri
 
 	// Replay the native login companion lookups and let the profile response win
 	// where it carries identity the token response omitted.
-	if profile := o.inspectOAuthAccount(ctx, tokenResp.AccessToken); profile != nil {
-		tokenData.ProfileResolved = true
-		if value := strings.TrimSpace(profile.Account.UUID); value != "" {
-			tokenData.AccountUUID = value
+	if inspectAccount {
+		if profile := o.inspectOAuthAccount(ctx, tokenResp.AccessToken); profile != nil {
+			tokenData.ProfileResolved = true
+			if value := strings.TrimSpace(profile.Account.UUID); value != "" {
+				tokenData.AccountUUID = value
+			}
+			if value := strings.TrimSpace(profile.Account.Email); value != "" {
+				tokenData.Email = value
+			}
+			if value := strings.TrimSpace(profile.Organization.UUID); value != "" {
+				tokenData.OrganizationUUID = value
+			}
+			if value := strings.TrimSpace(profile.Organization.Name); value != "" {
+				tokenData.OrganizationName = value
+			}
+			// Treat a successful profile lookup as authoritative for both plan fields
+			// so a field omitted by profile is never mixed with a value from tokenResp.
+			tokenData.OrganizationType = strings.TrimSpace(profile.Organization.OrganizationType)
+			tokenData.RateLimitTier = strings.TrimSpace(profile.Organization.RateLimitTier)
 		}
-		if value := strings.TrimSpace(profile.Account.Email); value != "" {
-			tokenData.Email = value
-		}
-		if value := strings.TrimSpace(profile.Organization.UUID); value != "" {
-			tokenData.OrganizationUUID = value
-		}
-		if value := strings.TrimSpace(profile.Organization.Name); value != "" {
-			tokenData.OrganizationName = value
-		}
-		// Treat a successful profile lookup as authoritative for both plan fields
-		// so a field omitted by profile is never mixed with a value from tokenResp.
-		tokenData.OrganizationType = strings.TrimSpace(profile.Organization.OrganizationType)
-		tokenData.RateLimitTier = strings.TrimSpace(profile.Organization.RateLimitTier)
 	}
 
 	// Create auth bundle.

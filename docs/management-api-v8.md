@@ -188,6 +188,7 @@ retain the corresponding business operation's fields.
 | `/credentials/verify` | POST | Run an operator-triggered, account-pinned inference verification using an isolated session and minimal 1-token prompt. |
 | `/oauth/import?provider=vertex` | POST | Import a Vertex service account using a multipart `file` upload. |
 | `/oauth/auth-url?provider=<provider>` | GET, POST | Start built-in or plugin OAuth (supports `name`/`auth_index` for targeted credential recovery and optional `verify` opt-in). |
+| `/oauth/cookie-auth` | POST | Authorize and persist a Claude OAuth credential using a `sessionKey` cookie (`sk-ant-sid...`). |
 | `/oauth/siwc/bind` | POST | Start SIWC binding to an existing file-backed Codex OAuth credential. |
 | `/oauth/siwc/status` | GET | Read local SIWC credential status (`off`, `valid`, or `invalid`). |
 | `/oauth/status?state=<state>` | GET | Get login status. |
@@ -240,6 +241,15 @@ not mean credential exchange and persistence have completed.
 
 Import uses `POST /v8/management/oauth/import?provider=vertex`. The `provider`
 query parameter is required; Vertex is currently the supported import provider.
+
+### Claude cookie authorization
+
+`POST /v8/management/oauth/cookie-auth` exchanges a Claude `sessionKey` cookie
+(`sk-ant-sid...`) for OAuth tokens and persists the resulting credential without
+storing the session cookie. Send a JSON body with `session_key` (or `code` as an
+alias), optional `proxy_url`, and optional `scope` (`"full"` or `"inference"`) or
+`setup_token` (`true` for inference-only scope). Targeted recovery fields
+(`name`/`auth_id`/`auth_index`) and `verify`/`verify_model` are also supported.
 
 ### Sign in with ChatGPT (SIWC) binding
 
