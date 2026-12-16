@@ -33,13 +33,7 @@ func (m *Manager) SetPluginScheduler(scheduler PluginScheduler) {
 	m.mu.Unlock()
 }
 
-func (m *Manager) hasPluginScheduler() bool {
-	if m == nil {
-		return false
-	}
-	m.mu.RLock()
-	scheduler := m.pluginScheduler
-	m.mu.RUnlock()
+func isPluginSchedulerActive(scheduler PluginScheduler) bool {
 	if scheduler == nil {
 		return false
 	}
@@ -47,6 +41,44 @@ func (m *Manager) hasPluginScheduler() bool {
 		return state.HasScheduler()
 	}
 	return true
+}
+
+func snapshotSessionBindingAdvisor(scheduler PluginScheduler) PluginSessionBindingAdvisor {
+	if scheduler == nil {
+		return nil
+	}
+	advisor, ok := scheduler.(PluginSessionBindingAdvisor)
+	if !ok || advisor == nil || !advisor.HasSessionBindingAdvisor() {
+		return nil
+	}
+	return advisor
+}
+
+type sessionBindingAdvisorContextKey struct{}
+
+func withSessionBindingAdvisor(ctx context.Context, advisor PluginSessionBindingAdvisor) context.Context {
+	if advisor == nil {
+		return ctx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, sessionBindingAdvisorContextKey{}, advisor)
+}
+
+func sessionBindingAdvisorFromContext(ctx context.Context) PluginSessionBindingAdvisor {
+	if ctx == nil {
+		return nil
+	}
+	advisor, _ := ctx.Value(sessionBindingAdvisorContextKey{}).(PluginSessionBindingAdvisor)
+	return advisor
+}
+
+func (m *Manager) hasPluginScheduler() bool {
+	if m == nil {
+		return false
+	}
+	return isPluginSchedulerActive(m.snapshotPluginSchedulerRef())
 }
 
 func pluginSchedulerWantsAcrossPriorities(scheduler PluginScheduler) bool {
@@ -2679,6 +2711,8 @@ func (m *Manager) pickNextLegacy(ctx context.Context, provider, model string, op
 	pinnedAuthID := pinnedAuthIDFromMetadata(opts.Metadata)
 	eligibility := authSelectionEligibilityForRequest(ctx, opts)
 	pluginScheduler, schedulerAcross := m.snapshotPluginScheduler()
+	pluginSchedulerActive := isPluginSchedulerActive(pluginScheduler)
+	sessionBindingAdvisor := snapshotSessionBindingAdvisor(pluginScheduler)
 
 	m.mu.RLock()
 	selector := m.selector
@@ -2744,7 +2778,7 @@ func (m *Manager) pickNextLegacy(ctx context.Context, provider, model string, op
 		candidates = append(candidates, candidate)
 	}
 	isAntigravityKeepalive := !isCountTokensOperationMetadata(opts.Metadata) && cliproxysession.IsAntigravityPromptCacheKeepalivePayload(opts.OriginalRequest) && hasAntigravityProvider([]string{provider})
-	canInspectUnavailableAffinity := hasAffinity && affinitySelector != nil && (affinitySelector.rebindNeverForModel(model) || isAntigravityKeepalive) && (pluginScheduler == nil || isAntigravityKeepalive)
+	canInspectUnavailableAffinity := hasAffinity && affinitySelector != nil && (affinitySelector.rebindNeverForModel(model) || isAntigravityKeepalive) && (!pluginSchedulerActive || isAntigravityKeepalive)
 	if len(candidates) == 0 && !canInspectUnavailableAffinity {
 		m.mu.RUnlock()
 		return nil, nil, eligibility.noCandidateError(tried, skippedImageGenDisabled)
@@ -2821,6 +2855,9 @@ func (m *Manager) pickNextLegacy(ctx context.Context, provider, model string, op
 		transientAuthIDs := m.transientlyUnavailableSessionAffinityAuthIDs(ctx, selector, affinitySnapshots, model, opts, now)
 		selectorCtx := selectorContextForAvailableAuths(ctx, selector, model)
 		selectorCtx = withSessionAffinityTransientAuthIDs(selectorCtx, transientAuthIDs)
+		if sessionBindingAdvisor != nil {
+			selectorCtx = withSessionBindingAdvisor(selectorCtx, sessionBindingAdvisor)
+		}
 		if accountingAuths != nil {
 			selectorCtx = context.WithValue(selectorCtx, weightedAccountingPoolKey{}, accountingAuths)
 		}
@@ -3195,6 +3232,8 @@ func (m *Manager) pickNextMixedLegacy(ctx context.Context, providers []string, m
 		return nil, nil, "", &Error{Code: "provider_not_found", Message: "no provider supplied"}
 	}
 	pluginScheduler, schedulerAcross := m.snapshotPluginScheduler()
+	pluginSchedulerActive := isPluginSchedulerActive(pluginScheduler)
+	sessionBindingAdvisor := snapshotSessionBindingAdvisor(pluginScheduler)
 
 	timingTurn := requestlogging.RequestTimingTurnFromContext(ctx)
 	markSelectionSubstage := func(startedAt time.Time, outcome string, items int) {
@@ -3280,7 +3319,7 @@ func (m *Manager) pickNextMixedLegacy(ctx context.Context, providers []string, m
 	}
 	candidateScanDuration := time.Since(candidateScanStartedAt)
 	isAntigravityKeepalive := !isCountTokensOperationMetadata(opts.Metadata) && cliproxysession.IsAntigravityPromptCacheKeepalivePayload(opts.OriginalRequest) && hasAntigravityProvider(providers)
-	canInspectUnavailableAffinity := hasAffinity && affinitySelector != nil && (affinitySelector.rebindNeverForModel(model) || isAntigravityKeepalive) && (pluginScheduler == nil || isAntigravityKeepalive)
+	canInspectUnavailableAffinity := hasAffinity && affinitySelector != nil && (affinitySelector.rebindNeverForModel(model) || isAntigravityKeepalive) && (!pluginSchedulerActive || isAntigravityKeepalive)
 	if len(candidates) == 0 && !canInspectUnavailableAffinity {
 		lockHoldDuration := time.Since(lockHoldStartedAt)
 		m.mu.RUnlock()
@@ -3389,6 +3428,9 @@ func (m *Manager) pickNextMixedLegacy(ctx context.Context, providers []string, m
 		transientAuthIDs := m.transientlyUnavailableSessionAffinityAuthIDs(ctx, selector, affinitySnapshots, model, opts, now)
 		selectorCtx := selectorContextForAvailableAuths(ctx, selector, model)
 		selectorCtx = withSessionAffinityTransientAuthIDs(selectorCtx, transientAuthIDs)
+		if sessionBindingAdvisor != nil {
+			selectorCtx = withSessionBindingAdvisor(selectorCtx, sessionBindingAdvisor)
+		}
 		if accountingAuths != nil {
 			selectorCtx = context.WithValue(selectorCtx, weightedAccountingPoolKey{}, accountingAuths)
 		}
