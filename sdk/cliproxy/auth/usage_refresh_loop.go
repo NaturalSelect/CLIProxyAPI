@@ -130,12 +130,12 @@ func (m *Manager) runUsageRefreshPass(ctx context.Context) {
 	}
 }
 
-// needsUsageProbe reports whether auth is a credential from usageRefreshProviders
-// whose cached rate-limit snapshot is missing or stale, and is not currently
-// unauthorized (probing that would waste a call and could surface an error
-// with nothing useful to do about it).
+// needsUsageProbe reports whether auth is an enabled credential from
+// usageRefreshProviders whose cached rate-limit snapshot is missing or stale,
+// and is not currently unauthorized (probing that would waste a call and could
+// surface an error with nothing useful to do about it).
 func needsUsageProbe(a *Auth, now time.Time) bool {
-	if a == nil {
+	if isAuthDisabled(a) {
 		return false
 	}
 	if !usageRefreshProviders[a.Provider] {

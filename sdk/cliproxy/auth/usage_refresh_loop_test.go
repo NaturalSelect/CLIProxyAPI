@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -204,5 +205,69 @@ func TestPickProbeModelReturnsEmptyWithoutPreferredModel(t *testing.T) {
 				t.Fatalf("pickProbeModel() = %q, want %q", actual, testCase.expected)
 			}
 		})
+	}
+}
+
+func TestNeedsUsageProbeSkipsDisabledAuth(t *testing.T) {
+	now := time.Now()
+	testCases := []struct {
+		name string
+		auth *Auth
+		want bool
+	}{
+		{
+			name: "nil auth",
+			auth: nil,
+			want: false,
+		},
+		{
+			name: "disabled flag",
+			auth: &Auth{ID: "a1", Provider: "claude", Disabled: true},
+			want: false,
+		},
+		{
+			name: "disabled status",
+			auth: &Auth{ID: "a2", Provider: "claude", Status: StatusDisabled},
+			want: false,
+		},
+		{
+			name: "enabled stale auth",
+			auth: &Auth{ID: "a3", Provider: "claude", Status: StatusActive},
+			want: true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := needsUsageProbe(tc.auth, now); got != tc.want {
+				t.Fatalf("needsUsageProbe() = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRunUsageRefreshPassSkipsDisabledAuth(t *testing.T) {
+	disabledFlagID := "usage-probe-disabled-flag"
+	disabledStatusID := "usage-probe-disabled-status"
+	enabledID := "usage-probe-enabled"
+	for _, id := range []string{disabledFlagID, disabledStatusID, enabledID} {
+		registry.GetGlobalRegistry().RegisterClient(id, "claude", []*registry.ModelInfo{{ID: "claude-haiku-4-5"}})
+		t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(id) })
+	}
+
+	exec := &usageProbePrepareExecutor{}
+	manager := NewManager(nil, nil, nil)
+	manager.executors["claude"] = exec
+	manager.auths[disabledFlagID] = &Auth{ID: disabledFlagID, Provider: "claude", Disabled: true, Metadata: map[string]any{}}
+	manager.auths[disabledStatusID] = &Auth{ID: disabledStatusID, Provider: "claude", Status: StatusDisabled, Metadata: map[string]any{}}
+	manager.auths[enabledID] = &Auth{ID: enabledID, Provider: "claude", Status: StatusActive, Metadata: map[string]any{}}
+
+	manager.runUsageRefreshPass(context.Background())
+
+	if got := exec.prepareCalls.Load(); got != 1 {
+		t.Fatalf("PrepareRequestAuth calls = %d, want 1", got)
+	}
+	if got := exec.executeCalls.Load(); got != 1 {
+		t.Fatalf("Execute calls = %d, want 1", got)
 	}
 }
