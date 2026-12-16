@@ -35,7 +35,10 @@ func TestAntigravityTokenExchangeExplicitTerminalAndRetryHint(t *testing.T) {
 
 func TestAntigravityRejectedGrantBlocksAutomaticRefreshButAllowsExplicitRefresh(t *testing.T) {
 	calls := 0
-	rt := roundTripperFunc(func(*http.Request) (*http.Response, error) {
+	rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodHead {
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+		}
 		calls++
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"access_token":"new-mock-token","expires_in":3600}`))}, nil
 	})

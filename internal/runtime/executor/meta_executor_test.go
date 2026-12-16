@@ -503,6 +503,10 @@ func TestMetaExecutor_Execute_DCARecovery(t *testing.T) {
 func TestMetaExecutorManagerRecoversUnauthorizedKey(t *testing.T) {
 	var mints atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/key" {
 			mints.Add(1)
@@ -624,6 +628,10 @@ func TestMetaExecutor_ExecuteStreamRateLimit(t *testing.T) {
 func TestMetaExecutor_RequestAuthPreparer(t *testing.T) {
 	var mints atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/key" {
 			mints.Add(1)
@@ -740,6 +748,10 @@ func TestMetaMintRejectsRemovedOrReloadedCredential(t *testing.T) {
 				started := make(chan struct{})
 				release := make(chan struct{})
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method == http.MethodHead {
+						w.WriteHeader(http.StatusMethodNotAllowed)
+						return
+					}
 					close(started)
 					<-release
 					_, _ = w.Write([]byte(`{"api_key":"LLM|obsolete"}`))

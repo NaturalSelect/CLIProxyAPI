@@ -21,6 +21,9 @@ func TestCopilotRefreshOnlyExchangesCredentials(t *testing.T) {
 			previous := auth.CopilotCatalog
 			calls := 0
 			ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.Method == http.MethodHead && r.URL.Path == "/copilot_internal/v2/token" && r.URL.Host == "api.github.com" {
+					return &http.Response{StatusCode: http.StatusUnauthorized, Body: http.NoBody, Request: r}, nil
+				}
 				calls++
 				if r.URL.Path != "/copilot_internal/v2/token" || r.URL.Host != "api.github.com" || r.Header.Get("Authorization") != "Bearer github-grant" {
 					t.Fatalf("credential refresh must not fetch the directory: %s", r.URL.Path)

@@ -565,3 +565,17 @@ func CredentialFileName(email, sub string) string {
 
 // SetHTTPClient supplies a host-owned credential acquisition client.
 func (a *MetaAuth) SetHTTPClient(client *http.Client) { a.httpClient = client }
+
+// HTTPClient returns the credential acquisition HTTP client.
+func (a *MetaAuth) HTTPClient() *http.Client { return a.httpClient }
+
+// MintURL returns the resolved Meta API key mint endpoint.
+func (a *MetaAuth) MintURL() string {
+	if a.mintURL != "" {
+		return a.mintURL
+	}
+	if envMint := strings.TrimSpace(os.Getenv("META_MINT_URL")); envMint != "" {
+		return envMint
+	}
+	return "https://api.meta.ai/muse-code/key"
+}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	metaauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/meta"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
@@ -21,6 +22,9 @@ func RefreshMeta(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Aut
 		authSvc := metaauth.NewMetaAuthWithProxyURL(cfg, auth.ProxyURL)
 		if client != nil {
 			authSvc.SetHTTPClient(client)
+		}
+		if errProbe := baseauth.ProbeOAuthEndpoint(ctx, authSvc.HTTPClient(), authSvc.MintURL(), "Meta"); errProbe != nil {
+			return nil, errProbe
 		}
 		return authSvc.MintAPIKey(ctx, dcaToken)
 	})

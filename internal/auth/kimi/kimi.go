@@ -366,6 +366,12 @@ func (c *DeviceFlowClient) SetHTTPClient(client *http.Client) {
 	}
 }
 
+// HTTPClient returns the HTTP client used for device flow and token refresh.
+func (c *DeviceFlowClient) HTTPClient() *http.Client { return c.httpClient }
+
+// TokenURL returns the resolved Kimi OAuth token endpoint.
+func (c *DeviceFlowClient) TokenURL() string { return c.tokenURL() }
+
 // getOrCreateDeviceID returns an in-memory device ID for the current authentication flow.
 func getOrCreateDeviceID() string {
 	return uuid.New().String()

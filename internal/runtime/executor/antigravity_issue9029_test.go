@@ -193,6 +193,9 @@ func TestIssue9029_AntigravityOAuthPrepareValidationRequiredContinueFailover(t *
 					_, _ = io.ReadAll(r.Body)
 				}
 				if strings.Contains(r.URL.Host, "oauth2.googleapis.com") {
+					if r.Method == http.MethodHead {
+						return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: r}, nil
+					}
 					mu.Lock()
 					oauthHits++
 					mu.Unlock()

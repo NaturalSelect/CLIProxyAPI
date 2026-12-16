@@ -1363,6 +1363,13 @@ func TestIssue8943_SignedCreditsFallbackExcludesPreBusinessTokenFailureAndUnsele
 				oauthRefreshB  atomic.Int32
 			)
 			rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				body, errRead := io.ReadAll(req.Body)
 				if errRead != nil {
 					return nil, errRead

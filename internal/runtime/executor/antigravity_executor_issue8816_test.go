@@ -84,6 +84,13 @@ func TestIssue8816_AccessTokenExpiredOn401NotTerminal(t *testing.T) {
 		var oauthCalls atomic.Int32
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.String() == "https://oauth2.googleapis.com/token" {
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				oauthCalls.Add(1)
 				return &http.Response{
 					StatusCode: http.StatusOK,
@@ -203,6 +210,13 @@ func TestIssue8816_AICodeScopeGrantedFalseAllowsPoolFailover(t *testing.T) {
 			rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 				switch {
 				case req.URL.String() == "https://oauth2.googleapis.com/token":
+					if req.Method == http.MethodHead {
+						return &http.Response{
+							StatusCode: http.StatusOK,
+							Header:     make(http.Header),
+							Body:       io.NopCloser(strings.NewReader("")),
+						}, nil
+					}
 					mintCalls.Add(1)
 					bodyBytes, _ := io.ReadAll(req.Body)
 					if strings.Contains(string(bodyBytes), "grant-denied-a") {

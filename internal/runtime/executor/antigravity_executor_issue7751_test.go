@@ -631,6 +631,13 @@ func TestAntigravityPrepareRequestAuth_ExpiredTokenSingleDiscoveryPreservesTOSAn
 		transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			switch req.URL.String() {
 			case "https://oauth2.googleapis.com/token":
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				tokenCalls.Add(1)
 				return &http.Response{
 					StatusCode: http.StatusOK,

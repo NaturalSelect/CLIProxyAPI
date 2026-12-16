@@ -434,3 +434,6 @@ func (o *CodexAuth) UpdateTokenStorage(storage *CodexTokenStorage, tokenData *Co
 
 // SetHTTPClient supplies the host credential transport for grant exchanges.
 func (o *CodexAuth) SetHTTPClient(client *http.Client) { o.httpClient = client }
+
+// HTTPClient returns the credential acquisition HTTP client.
+func (o *CodexAuth) HTTPClient() *http.Client { return o.httpClient }

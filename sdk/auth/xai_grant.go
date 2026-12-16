@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	xaiauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/xai"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
@@ -23,6 +24,13 @@ func RefreshXAI(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth
 	svc := xaiauth.NewXAIAuthWithProxyURL(cfg, auth.ProxyURL)
 	if client != nil {
 		svc.SetHTTPClient(client)
+	}
+	probeURL := tokenEndpoint
+	if strings.TrimSpace(probeURL) == "" {
+		probeURL = xaiauth.DiscoveryURL
+	}
+	if errProbe := baseauth.ProbeOAuthEndpoint(ctx, svc.HTTPClient(), probeURL, "xAI"); errProbe != nil {
+		return nil, errProbe
 	}
 	td, err := svc.RefreshTokens(ctx, refreshToken, tokenEndpoint)
 	if err != nil {

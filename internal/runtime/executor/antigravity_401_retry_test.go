@@ -49,6 +49,13 @@ func TestAntigravity401PreFirstByteForceRefreshRetryOnce_Execute(t *testing.T) {
 	rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		switch req.URL.String() {
 		case "https://oauth2.googleapis.com/token":
+			if req.Method == http.MethodHead {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader("")),
+				}, nil
+			}
 			oauthCalls.Add(1)
 			return &http.Response{
 				StatusCode: http.StatusOK,
@@ -121,6 +128,13 @@ func TestAntigravity401PreFirstByteForceRefreshRetryOnce_ExecuteStream(t *testin
 	rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		switch req.URL.String() {
 		case "https://oauth2.googleapis.com/token":
+			if req.Method == http.MethodHead {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader("")),
+				}, nil
+			}
 			oauthCalls.Add(1)
 			return &http.Response{
 				StatusCode: http.StatusOK,
@@ -199,6 +213,13 @@ func TestAntigravity401PreFirstByteForceRefreshRetryOnce_ClaudeNonStream(t *test
 	rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		switch req.URL.String() {
 		case "https://oauth2.googleapis.com/token":
+			if req.Method == http.MethodHead {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader("")),
+				}, nil
+			}
 			oauthCalls.Add(1)
 			return &http.Response{
 				StatusCode: http.StatusOK,
@@ -268,6 +289,13 @@ func TestAntigravity401PreFirstByteForceRefreshRetryOnce_AICodeV1Alpha(t *testin
 	rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		switch req.URL.String() {
 		case "https://oauth2.googleapis.com/token":
+			if req.Method == http.MethodHead {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader("")),
+				}, nil
+			}
 			n := oauthCalls.Add(1)
 			tok := "aicode-stale-1"
 			if n >= 2 {
@@ -340,6 +368,13 @@ func TestAntigravity401RetryBoundedToOnceAndRejectsIdenticalToken(t *testing.T) 
 		var upstreamCalls atomic.Int32
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.String() == "https://oauth2.googleapis.com/token" {
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				oauthCalls.Add(1)
 				return &http.Response{
 					StatusCode: http.StatusOK,
@@ -375,6 +410,13 @@ func TestAntigravity401RetryBoundedToOnceAndRejectsIdenticalToken(t *testing.T) 
 		var upstreamCalls atomic.Int32
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.String() == "https://oauth2.googleapis.com/token" {
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				oauthCalls.Add(1)
 				return &http.Response{
 					StatusCode: http.StatusOK,
@@ -414,6 +456,13 @@ func TestAntigravity401ExcludesAIPolicyRequired(t *testing.T) {
 	var upstreamCalls atomic.Int32
 	rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.String() == "https://oauth2.googleapis.com/token" {
+			if req.Method == http.MethodHead {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader("")),
+				}, nil
+			}
 			oauthCalls.Add(1)
 			return &http.Response{
 				StatusCode: http.StatusOK,
@@ -456,6 +505,13 @@ func TestAntigravity401ManagerCoalescesConcurrentRefreshesWithoutFailover(t *tes
 	rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		switch req.URL.String() {
 		case "https://oauth2.googleapis.com/token":
+			if req.Method == http.MethodHead {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader("")),
+				}, nil
+			}
 			oauthCalls.Add(1)
 			return &http.Response{
 				StatusCode: http.StatusOK,
@@ -616,6 +672,13 @@ func TestAntigravity401DrainsBounded4096BytesAndClosesBody(t *testing.T) {
 		var upstreamCalls atomic.Int32
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.String() == "https://oauth2.googleapis.com/token" {
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				return &http.Response{
 					StatusCode: http.StatusOK,
 					Header:     http.Header{"Content-Type": []string{"application/json"}},
@@ -660,6 +723,13 @@ func TestAntigravity401DrainsBounded4096BytesAndClosesBody(t *testing.T) {
 		var upstreamCalls atomic.Int32
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.String() == "https://oauth2.googleapis.com/token" {
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				return &http.Response{
 					StatusCode: http.StatusOK,
 					Header:     http.Header{"Content-Type": []string{"application/json"}},
@@ -699,6 +769,13 @@ func TestAntigravity401DrainsBounded4096BytesAndClosesBody(t *testing.T) {
 		var oauthCalls atomic.Int32
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.String() == "https://oauth2.googleapis.com/token" {
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				oauthCalls.Add(1)
 				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"access_token":"never","expires_in":3600,"scope":"https://www.googleapis.com/auth/aicode"}`))}, nil
 			}
@@ -736,6 +813,13 @@ func TestAntigravity401DrainsBounded4096BytesAndClosesBody(t *testing.T) {
 		var oauthCalls atomic.Int32
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.String() == "https://oauth2.googleapis.com/token" {
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				oauthCalls.Add(1)
 				return &http.Response{
 					StatusCode: http.StatusOK,
@@ -780,6 +864,13 @@ func TestAntigravity401ManagerDoesNotDoubleRefreshAfterExecutorRetryFails(t *tes
 
 	rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.String() == "https://oauth2.googleapis.com/token" {
+			if req.Method == http.MethodHead {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader("")),
+				}, nil
+			}
 			oauthCalls.Add(1)
 			return &http.Response{
 				StatusCode: http.StatusOK,
@@ -839,6 +930,13 @@ func TestAntigravity401ContinuationLeg2ForceRefreshRetryOnce_ExecuteStream(t *te
 	rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		switch req.URL.String() {
 		case "https://oauth2.googleapis.com/token":
+			if req.Method == http.MethodHead {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader("")),
+				}, nil
+			}
 			oauthCalls.Add(1)
 			return &http.Response{
 				StatusCode: http.StatusOK,
@@ -953,6 +1051,13 @@ func TestAntigravity401ReviewFixes(t *testing.T) {
 
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.String() == "https://oauth2.googleapis.com/token" {
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				oauthCalls.Add(1)
 				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"access_token":"never-mint","expires_in":3600,"scope":"https://www.googleapis.com/auth/aicode"}`))}, nil
 			}
@@ -985,6 +1090,13 @@ func TestAntigravity401ReviewFixes(t *testing.T) {
 				var upstreamCalls atomic.Int32
 				rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 					if req.URL.String() == "https://oauth2.googleapis.com/token" {
+						if req.Method == http.MethodHead {
+							return &http.Response{
+								StatusCode: http.StatusOK,
+								Header:     make(http.Header),
+								Body:       io.NopCloser(strings.NewReader("")),
+							}, nil
+						}
 						oauthCalls.Add(1)
 						return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"access_token":"never-mint","expires_in":3600,"scope":"https://www.googleapis.com/auth/aicode"}`))}, nil
 					}
@@ -1029,6 +1141,13 @@ func TestAntigravity401ReviewFixes(t *testing.T) {
 		var mu sync.Mutex
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.String() == "https://oauth2.googleapis.com/token" {
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				oauthCalls.Add(1)
 				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"access_token":"fresh-final-bound","expires_in":3600,"scope":"https://www.googleapis.com/auth/aicode"}`))}, nil
 			}
@@ -1074,6 +1193,13 @@ func TestAntigravity401ReviewFixes(t *testing.T) {
 		var upstreamCalls atomic.Int32
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.String() == "https://oauth2.googleapis.com/token" {
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				oauthCalls.Add(1)
 				return &http.Response{
 					StatusCode: http.StatusOK,
@@ -1125,6 +1251,13 @@ func TestAntigravity401ReviewFixes(t *testing.T) {
 		releaseMint := make(chan struct{})
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.String() == "https://oauth2.googleapis.com/token" {
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				n := tokenCalls.Add(1)
 				if n == 1 {
 					close(mintStarted)
@@ -1187,6 +1320,13 @@ func TestAntigravity401ReviewFixes(t *testing.T) {
 		var v1internalCalls atomic.Int32
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.String() == "https://oauth2.googleapis.com/token" {
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				n := aicodeTokenCalls.Add(1)
 				return &http.Response{
 					StatusCode: http.StatusOK,
@@ -1276,6 +1416,13 @@ func TestAntigravity401ReviewFixes(t *testing.T) {
 		var upstreamCalls atomic.Int32
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.String() == "https://oauth2.googleapis.com/token" {
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				n := oauthCalls.Add(1)
 				return &http.Response{
 					StatusCode: http.StatusOK,
@@ -1341,6 +1488,13 @@ func TestAntigravity401ReviewFixes(t *testing.T) {
 		var upstreamCalls atomic.Int32
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.String() == "https://oauth2.googleapis.com/token" {
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				oauthCalls.Add(1)
 				return &http.Response{
 					StatusCode: http.StatusOK,
@@ -1383,6 +1537,13 @@ func TestAntigravity401ReviewFixes(t *testing.T) {
 		var upstreamCalls atomic.Int32
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.String() == "https://oauth2.googleapis.com/token" {
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				oauthCalls.Add(1)
 				return &http.Response{
 					StatusCode: http.StatusTooManyRequests,
@@ -1439,6 +1600,13 @@ func TestAntigravity401ReviewFixes(t *testing.T) {
 		body401 := &trackingReadCloser{remaining: 400 << 10}
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.String() == "https://oauth2.googleapis.com/token" {
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				oauthCalls.Add(1)
 				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"access_token":"never","expires_in":3600,"scope":"https://www.googleapis.com/auth/aicode"}`))}, nil
 			}
@@ -1562,6 +1730,13 @@ func TestAntigravity401ReviewFixes(t *testing.T) {
 				returnOK := atomic.Bool{}
 				rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 					if req.URL.String() == "https://oauth2.googleapis.com/token" {
+						if req.Method == http.MethodHead {
+							return &http.Response{
+								StatusCode: http.StatusOK,
+								Header:     make(http.Header),
+								Body:       io.NopCloser(strings.NewReader("")),
+							}, nil
+						}
 						oauthCalls.Add(1)
 						return &http.Response{
 							StatusCode: http.StatusOK,
@@ -1652,6 +1827,13 @@ func TestAntigravity401ReviewFixes(t *testing.T) {
 			releaseMint := make(chan struct{})
 			rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.String() == "https://oauth2.googleapis.com/token" {
+					if req.Method == http.MethodHead {
+						return &http.Response{
+							StatusCode: http.StatusOK,
+							Header:     make(http.Header),
+							Body:       io.NopCloser(strings.NewReader("")),
+						}, nil
+					}
 					if tokenCalls.Add(1) == 1 {
 						close(mintStarted)
 						<-releaseMint
@@ -1717,6 +1899,13 @@ func TestAntigravity401ReviewFixes(t *testing.T) {
 			releaseMint := make(chan struct{})
 			rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.String() == "https://oauth2.googleapis.com/token" {
+					if req.Method == http.MethodHead {
+						return &http.Response{
+							StatusCode: http.StatusOK,
+							Header:     make(http.Header),
+							Body:       io.NopCloser(strings.NewReader("")),
+						}, nil
+					}
 					if tokenCalls.Add(1) == 1 {
 						close(mintStarted)
 						<-releaseMint
@@ -1870,6 +2059,13 @@ func TestAntigravity401Round3ReviewFixes(t *testing.T) {
 				var upstreamCalls atomic.Int32
 				rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 					if req.URL.String() == "https://oauth2.googleapis.com/token" {
+						if req.Method == http.MethodHead {
+							return &http.Response{
+								StatusCode: http.StatusOK,
+								Header:     make(http.Header),
+								Body:       io.NopCloser(strings.NewReader("")),
+							}, nil
+						}
 						oauthCalls.Add(1)
 						return &http.Response{
 							StatusCode: http.StatusOK,
@@ -1929,6 +2125,13 @@ func TestAntigravity401Round3ReviewFixes(t *testing.T) {
 			var upstreamCalls atomic.Int32
 			rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.String() == "https://oauth2.googleapis.com/token" {
+					if req.Method == http.MethodHead {
+						return &http.Response{
+							StatusCode: http.StatusOK,
+							Header:     make(http.Header),
+							Body:       io.NopCloser(strings.NewReader("")),
+						}, nil
+					}
 					oauthCalls.Add(1)
 					return &http.Response{
 						StatusCode: http.StatusOK,
@@ -1981,6 +2184,13 @@ func TestAntigravity401Round3ReviewFixes(t *testing.T) {
 
 			rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.String() == "https://oauth2.googleapis.com/token" {
+					if req.Method == http.MethodHead {
+						return &http.Response{
+							StatusCode: http.StatusOK,
+							Header:     make(http.Header),
+							Body:       io.NopCloser(strings.NewReader("")),
+						}, nil
+					}
 					n := tokenCalls.Add(1)
 					tok := "aicode-T" + string(rune('0'+n))
 					return &http.Response{
@@ -2141,6 +2351,13 @@ func TestAntigravity401Round4ReviewFixes(t *testing.T) {
 		releaseMint := make(chan struct{})
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.String() == "https://oauth2.googleapis.com/token" {
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				if tokenCalls.Add(1) == 1 {
 					close(mintStarted)
 					<-releaseMint
@@ -2267,6 +2484,13 @@ func TestAntigravity401Round4ReviewFixes(t *testing.T) {
 				var upstreamCalls atomic.Int32
 				rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 					if req.URL.String() == "https://oauth2.googleapis.com/token" {
+						if req.Method == http.MethodHead {
+							return &http.Response{
+								StatusCode: http.StatusOK,
+								Header:     make(http.Header),
+								Body:       io.NopCloser(strings.NewReader("")),
+							}, nil
+						}
 						oauthCalls.Add(1)
 						return &http.Response{
 							StatusCode: http.StatusOK,
@@ -2334,6 +2558,13 @@ func TestAntigravity401Round4ReviewFixes(t *testing.T) {
 				var upstreamCalls atomic.Int32
 				rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 					if req.URL.String() == "https://oauth2.googleapis.com/token" {
+						if req.Method == http.MethodHead {
+							return &http.Response{
+								StatusCode: http.StatusOK,
+								Header:     make(http.Header),
+								Body:       io.NopCloser(strings.NewReader("")),
+							}, nil
+						}
 						oauthCalls.Add(1)
 						return &http.Response{
 							StatusCode: http.StatusOK,
@@ -2392,6 +2623,13 @@ func TestAntigravity401PreFirstByteInBandStreamRefreshRetryOnce(t *testing.T) {
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			switch req.URL.String() {
 			case "https://oauth2.googleapis.com/token":
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				oauthCalls.Add(1)
 				return &http.Response{
 					StatusCode: http.StatusOK,
@@ -2485,6 +2723,13 @@ func TestAntigravity401PreFirstByteInBandStreamRefreshRetryOnce(t *testing.T) {
 
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.String() == "https://oauth2.googleapis.com/token" {
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				n := oauthCalls.Add(1)
 				return &http.Response{
 					StatusCode: http.StatusOK,
@@ -2565,6 +2810,13 @@ func TestAntigravity401PreFirstByteInBandStreamRefreshRetryOnce(t *testing.T) {
 
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.String() == "https://oauth2.googleapis.com/token" {
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				oauthCalls.Add(1)
 				return &http.Response{
 					StatusCode: http.StatusOK,
@@ -2658,6 +2910,13 @@ func TestAntigravity401PreFirstByteInBandStreamRefreshRetryOnce(t *testing.T) {
 
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.String() == "https://oauth2.googleapis.com/token" {
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				n := oauthCalls.Add(1)
 				return &http.Response{
 					StatusCode: http.StatusOK,
@@ -2714,6 +2973,13 @@ func TestAntigravity401PreFirstByteInBandStreamRefreshRetryOnce(t *testing.T) {
 
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.String() == "https://oauth2.googleapis.com/token" {
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				oauthCalls.Add(1)
 				return &http.Response{
 					StatusCode: http.StatusOK,
@@ -2773,6 +3039,13 @@ func TestAntigravity401PreFirstByteInBandStreamRefreshRetryOnce(t *testing.T) {
 
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.String() == "https://oauth2.googleapis.com/token" {
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				oauthCalls.Add(1)
 				return &http.Response{
 					StatusCode: http.StatusOK,
@@ -2843,6 +3116,13 @@ func TestAntigravity401PreFirstByteForceRefreshRetryOnce_CountTokens(t *testing.
 	rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		switch req.URL.String() {
 		case "https://oauth2.googleapis.com/token":
+			if req.Method == http.MethodHead {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader("")),
+				}, nil
+			}
 			oauthCalls.Add(1)
 			return &http.Response{
 				StatusCode: http.StatusOK,
@@ -2914,6 +3194,13 @@ func TestAntigravity401CountTokens_RetryFailureAndAnnotations(t *testing.T) {
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			switch req.URL.String() {
 			case "https://oauth2.googleapis.com/token":
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				oauthCalls.Add(1)
 				return &http.Response{
 					StatusCode: http.StatusOK,
@@ -2977,6 +3264,13 @@ func TestAntigravity401CountTokens_RetryFailureAndAnnotations(t *testing.T) {
 
 				rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 					if req.URL.String() == "https://oauth2.googleapis.com/token" {
+						if req.Method == http.MethodHead {
+							return &http.Response{
+								StatusCode: http.StatusOK,
+								Header:     make(http.Header),
+								Body:       io.NopCloser(strings.NewReader("")),
+							}, nil
+						}
 						oauthCalls.Add(1)
 						return &http.Response{
 							StatusCode: http.StatusOK,
@@ -3042,6 +3336,13 @@ func TestAntigravity401CountTokens_RetryFailureAndAnnotations(t *testing.T) {
 
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.String() == "https://oauth2.googleapis.com/token" {
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				oauthCalls.Add(1)
 				return &http.Response{
 					StatusCode: http.StatusOK,
@@ -3089,6 +3390,13 @@ func TestAntigravity401CountTokens_RetryFailureAndAnnotations(t *testing.T) {
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			switch req.URL.String() {
 			case "https://oauth2.googleapis.com/token":
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				oauthCalls.Add(1)
 				return &http.Response{
 					StatusCode: http.StatusBadRequest,
@@ -3135,6 +3443,13 @@ func TestAntigravity401CountTokens_RetryFailureAndAnnotations(t *testing.T) {
 
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.String() == "https://oauth2.googleapis.com/token" {
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				oauthCalls.Add(1)
 				return nil, errors.New("unexpected oauth refresh")
 			}
@@ -3179,6 +3494,13 @@ func TestAntigravity401CountTokens_RetryFailureAndAnnotations(t *testing.T) {
 		rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			switch req.URL.String() {
 			case "https://oauth2.googleapis.com/token":
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				oauthCalls.Add(1)
 				return &http.Response{
 					StatusCode: http.StatusOK,

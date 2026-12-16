@@ -188,6 +188,9 @@ func TestAntigravityVerifyInferencePrepare401RefreshesAndSucceeds_Issue7737(t *t
 			}, nil
 
 		case req.URL.String() == "https://oauth2.googleapis.com/token":
+			if req.Method == http.MethodHead {
+				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+			}
 			mu.Lock()
 			refreshCalls++
 			mu.Unlock()

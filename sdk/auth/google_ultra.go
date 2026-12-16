@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/googleultra"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/browser"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
@@ -399,6 +400,9 @@ func RefreshGoogleUltra(ctx context.Context, cfg *config.Config, auth *coreauth.
 	authSvc := googleultra.NewGoogleUltraAuth(cfg, httpClient)
 	if strings.TrimSpace(tokenURL) != "" {
 		authSvc.SetTokenURL(tokenURL)
+	}
+	if errProbe := baseauth.ProbeOAuthEndpoint(ctx, authSvc.HTTPClient(), authSvc.TokenURL(), "GoogleUltra"); errProbe != nil {
+		return nil, errProbe
 	}
 	tokenResp, errRefresh := authSvc.RefreshTokens(ctx, refreshToken, dpopCfg)
 	if errRefresh != nil {

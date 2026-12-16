@@ -500,6 +500,9 @@ func firstNonEmpty(values ...string) string {
 // SetHTTPClient supplies a host-owned credential acquisition client.
 func (a *XAIAuth) SetHTTPClient(client *http.Client) { a.httpClient = client }
 
+// HTTPClient returns the credential acquisition HTTP client.
+func (a *XAIAuth) HTTPClient() *http.Client { return a.httpClient }
+
 // ExchangeBrowserCode shares the validated token exchange and decoder with the device flow.
 func (a *XAIAuth) ExchangeBrowserCode(ctx context.Context, code, redirect, verifier, tokenEndpoint string) (*AuthBundle, error) {
 	if strings.TrimSpace(code) == "" || strings.TrimSpace(redirect) == "" || strings.TrimSpace(verifier) == "" {

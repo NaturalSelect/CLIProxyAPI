@@ -84,6 +84,9 @@ func TestRefreshCodexGrantsReuseAfterCloneSave(t *testing.T) {
 			}
 			calls := 0
 			svc := NewCodexGrantClient(nil, "", &http.Client{Transport: stubRoundTripper(func(req *http.Request) (*http.Response, error) {
+				if req.Method == http.MethodHead {
+					return &http.Response{StatusCode: http.StatusOK, Request: req, Body: io.NopCloser(strings.NewReader(""))}, nil
+				}
 				calls++
 				return &http.Response{StatusCode: http.StatusBadRequest, Request: req,
 					Body: io.NopCloser(strings.NewReader(`{"error":"invalid_grant"}`))}, nil
@@ -136,6 +139,9 @@ func TestRefreshCodexGrantsProtectsPendingRotation(t *testing.T) {
 			}
 			calls := 0
 			svc := NewCodexGrantClient(nil, "", &http.Client{Transport: stubRoundTripper(func(req *http.Request) (*http.Response, error) {
+				if req.Method == http.MethodHead {
+					return &http.Response{StatusCode: http.StatusOK, Request: req, Body: io.NopCloser(strings.NewReader(""))}, nil
+				}
 				calls++
 				if errParse := req.ParseForm(); errParse != nil || req.Form.Get("refresh_token") != "B" {
 					t.Fatal("expected the second rotation to consume B")

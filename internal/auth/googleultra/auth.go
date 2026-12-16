@@ -126,6 +126,17 @@ func NewGoogleUltraAuth(cfg *config.Config, httpClient *http.Client) *GoogleUltr
 	return svc
 }
 
+// HTTPClient returns the credential acquisition HTTP client.
+func (a *GoogleUltraAuth) HTTPClient() *http.Client { return a.httpClient }
+
+// TokenURL returns the resolved Google AI Ultra OAuth token endpoint.
+func (a *GoogleUltraAuth) TokenURL() string {
+	if strings.TrimSpace(a.tokenURL) != "" {
+		return a.tokenURL
+	}
+	return TokenURL
+}
+
 // ValidateConfig checks whether all required google-ultra OAuth client settings are configured.
 func (a *GoogleUltraAuth) ValidateConfig() (ClientSettings, error) {
 	if a == nil {

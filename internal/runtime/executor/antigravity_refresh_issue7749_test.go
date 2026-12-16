@@ -123,6 +123,9 @@ func TestIssue7749AntigravityExpiringTokenPersistsOnceAcrossConsecutiveRequests(
 	transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		switch {
 		case req.URL.String() == "https://oauth2.googleapis.com/token":
+			if req.Method == http.MethodHead {
+				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+			}
 			tokenCalls.Add(1)
 			return &http.Response{
 				StatusCode: http.StatusOK,
@@ -772,6 +775,9 @@ func TestIssue7749ClientCancelDuringRefreshStillPersistsRotatedToken(t *testing.
 			transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 				switch {
 				case req.URL.String() == "https://oauth2.googleapis.com/token":
+					if req.Method == http.MethodHead {
+						return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+					}
 					call := oauthCalls.Add(1)
 					if call == 1 {
 						close(oauthStarted)
@@ -948,6 +954,9 @@ func TestIssue7749ProjectDiscoveryFailureStillPersistsRotatedToken(t *testing.T)
 			transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 				switch {
 				case req.URL.String() == "https://oauth2.googleapis.com/token":
+					if req.Method == http.MethodHead {
+						return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+					}
 					bodyBytes, _ := io.ReadAll(req.Body)
 					seenRefreshToken.Lock()
 					refreshTokens = append(refreshTokens, string(bodyBytes))
@@ -1116,6 +1125,9 @@ func TestIssue7749TokenCrossingSafetyWindowAfterPrepareStillPersistsAndUpdatesMa
 	transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		switch {
 		case req.URL.String() == "https://oauth2.googleapis.com/token":
+			if req.Method == http.MethodHead {
+				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+			}
 			oauthCalls.Add(1)
 			body := fmt.Sprintf(`{"access_token":%q,"refresh_token":%q,"expires_in":3600}`, refreshedAccess, rotatedRefresh)
 			return &http.Response{
@@ -1368,6 +1380,9 @@ func TestIssue7749ConcurrentRequestsRefreshOnceAndSharePersistedToken(t *testing
 	transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		switch {
 		case req.URL.String() == "https://oauth2.googleapis.com/token":
+			if req.Method == http.MethodHead {
+				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+			}
 			if call := oauthCalls.Add(1); call == 1 {
 				close(oauthStarted)
 				<-releaseOAuth
@@ -1520,6 +1535,9 @@ func TestIssue7749PrepareHttpRequestPersistsRefreshedToken(t *testing.T) {
 	transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		switch {
 		case req.URL.String() == "https://oauth2.googleapis.com/token":
+			if req.Method == http.MethodHead {
+				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+			}
 			oauthCalls.Add(1)
 			body := fmt.Sprintf(`{"access_token":%q,"refresh_token":%q,"expires_in":3600}`, rotatedAccess, rotatedRefresh)
 			return &http.Response{

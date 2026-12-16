@@ -1712,6 +1712,9 @@ func TestAntigravityHub2360ReviewRemediationPolicy401AndParity(t *testing.T) {
 			var attemptsA atomic.Int32
 			rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.String() == "https://oauth2.googleapis.com/token" {
+					if req.Method == http.MethodHead {
+						return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+					}
 					oauthCalls.Add(1)
 					return &http.Response{
 						StatusCode: http.StatusOK,

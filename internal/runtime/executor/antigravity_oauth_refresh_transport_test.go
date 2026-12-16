@@ -40,6 +40,10 @@ func startAntigravityOAuthRefreshTLSServer(t *testing.T, enableHTTP2 bool) (*htt
 	closedCh := make(chan string, 16)
 
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		mu.Lock()
 		rec := capturedOAuthRefreshRequest{
 			proto:            r.Proto,
@@ -307,8 +311,8 @@ func TestAntigravityRefreshTokenSingleFlightHTTP11NoALPNViaCONNECTProxy(t *testi
 	targetsMu.Lock()
 	gotTargets := append([]string(nil), (*targets)...)
 	targetsMu.Unlock()
-	if len(gotTargets) != 1 || gotTargets[0] != "oauth2.googleapis.com:443" {
-		t.Fatalf("CONNECT targets = %v, want [oauth2.googleapis.com:443]", gotTargets)
+	if len(gotTargets) != 2 || gotTargets[0] != "oauth2.googleapis.com:443" || gotTargets[1] != "oauth2.googleapis.com:443" {
+		t.Fatalf("CONNECT targets = %v, want [oauth2.googleapis.com:443 oauth2.googleapis.com:443]", gotTargets)
 	}
 
 	mu.Lock()

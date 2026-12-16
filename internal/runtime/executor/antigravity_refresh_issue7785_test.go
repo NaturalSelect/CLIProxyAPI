@@ -54,6 +54,9 @@ func TestIssue7785RefreshSkipsLoadCodeAssistWhenCreditsDisabled(t *testing.T) {
 		transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			switch req.URL.String() {
 			case "https://oauth2.googleapis.com/token":
+				if req.Method == http.MethodHead {
+					return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+				}
 				tokenCalls.Add(1)
 				return issue7785JSONResponse(req, `{"access_token":"new-access","expires_in":3600}`), nil
 			case "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist":
@@ -160,6 +163,9 @@ func TestIssue7785RefreshSkipsCloudCodePAForDisabledCredentials(t *testing.T) {
 				transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 					switch {
 					case req.URL.String() == "https://oauth2.googleapis.com/token":
+						if req.Method == http.MethodHead {
+							return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+						}
 						tokenCalls.Add(1)
 						return issue7785JSONResponse(req, `{"access_token":"new-access","expires_in":3600}`), nil
 					case strings.HasSuffix(req.URL.Path, ":loadCodeAssist"):
@@ -316,6 +322,9 @@ func TestIssue7785DirectCreditsAndPreparePathsRespectConfigAndDisabled(t *testin
 			transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 				switch {
 				case req.URL.String() == "https://oauth2.googleapis.com/token":
+					if req.Method == http.MethodHead {
+						return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+					}
 					tokenCalls.Add(1)
 					return issue7785JSONResponse(req, `{"access_token":"fresh-access","expires_in":3600}`), nil
 				case strings.HasSuffix(req.URL.Path, ":loadCodeAssist"):
@@ -548,6 +557,10 @@ func TestAntigravityRefreshTokenSingleFlightValidationAndProxyScoping(t *testing
 		t.Cleanup(unblock)
 
 		oauthSrv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodHead {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
 			_, _ = io.ReadAll(r.Body)
 			n := oauthCalls.Add(1)
 			if n == 2 {
@@ -670,11 +683,11 @@ func TestAntigravityRefreshTokenSingleFlightValidationAndProxyScoping(t *testing
 		targetsBMu.Lock()
 		gotB := append([]string(nil), (*targetsB)...)
 		targetsBMu.Unlock()
-		if len(gotA) != 1 || gotA[0] != "oauth2.googleapis.com:443" {
-			t.Fatalf("proxyA CONNECT targets = %v, want [oauth2.googleapis.com:443]", gotA)
+		if len(gotA) != 2 || gotA[0] != "oauth2.googleapis.com:443" || gotA[1] != "oauth2.googleapis.com:443" {
+			t.Fatalf("proxyA CONNECT targets = %v, want [oauth2.googleapis.com:443 oauth2.googleapis.com:443]", gotA)
 		}
-		if len(gotB) != 1 || gotB[0] != "oauth2.googleapis.com:443" {
-			t.Fatalf("proxyB CONNECT targets = %v, want [oauth2.googleapis.com:443]", gotB)
+		if len(gotB) != 2 || gotB[0] != "oauth2.googleapis.com:443" || gotB[1] != "oauth2.googleapis.com:443" {
+			t.Fatalf("proxyB CONNECT targets = %v, want [oauth2.googleapis.com:443 oauth2.googleapis.com:443]", gotB)
 		}
 	})
 }

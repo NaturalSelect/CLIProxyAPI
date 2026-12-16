@@ -141,6 +141,9 @@ func TestIssue6199AntigravityRefreshPublishesTokenWithoutWaitingForCredits(t *te
 		transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			switch req.URL.String() {
 			case "https://oauth2.googleapis.com/token":
+				if req.Method == http.MethodHead {
+					return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+				}
 				tokenCalls++
 				return issue6199AntigravityJSONResponse(req, `{"access_token":"new-access","expires_in":3600}`), nil
 			case "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist":

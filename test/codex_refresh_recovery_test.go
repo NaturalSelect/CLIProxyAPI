@@ -51,9 +51,17 @@ func TestCodexSIWCRecoveryPreservesRequestPartition(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				switch req.URL.Path {
 				case "/oauth/token":
+					if req.Method == http.MethodHead {
+						w.WriteHeader(http.StatusMethodNotAllowed)
+						return
+					}
 					outerCalls.Add(1)
 					_, _ = io.WriteString(w, `{"access_token":"outer-rotated","refresh_token":"outer-next","expires_in":86400}`)
 				case "/api/accounts/oauth/token":
+					if req.Method == http.MethodHead {
+						w.WriteHeader(http.StatusMethodNotAllowed)
+						return
+					}
 					siwcCalls.Add(1)
 					w.WriteHeader(tc.siwcStatus)
 					body := `{"error":"server_error"}`

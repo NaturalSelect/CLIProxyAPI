@@ -471,6 +471,10 @@ func TestAPICallResolvesMetaToken(t *testing.T) {
 func TestResolveMetaTokenUpdatesManagerAndStore(t *testing.T) {
 	mints := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
 		mints++
 		_ = json.NewEncoder(w).Encode(map[string]string{"api_key": "LLM|minted", "base_url": " https://regional.meta.example/v1 "})
 	}))
@@ -553,6 +557,10 @@ func TestResolveMetaToken_ConcurrentSingleflight(t *testing.T) {
 	var startOnce sync.Once
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
 		atomic.AddInt64(&mints, 1)
 		startOnce.Do(func() { close(serverStarted) })
 		<-releaseServer
@@ -632,6 +640,10 @@ func TestResolveMetaToken_ConcurrentSingleflight(t *testing.T) {
 
 func TestResolveMetaTokenUsesRequestProxyWithoutSavingOverride(t *testing.T) {
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
 		if r.Header.Get("Authorization") != "Bearer dca:proxy-test" {
 			t.Error("mint request did not carry the DCA token")
 		}

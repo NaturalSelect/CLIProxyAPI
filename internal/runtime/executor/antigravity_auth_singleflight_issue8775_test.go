@@ -32,6 +32,13 @@ func TestIssue8775EnsureAICodeAccessTokenCancelDoesNotHangOrAbortPeer(t *testing
 			if req.URL.String() != "https://oauth2.googleapis.com/token" {
 				return nil, fmt.Errorf("unexpected URL: %s", req.URL.String())
 			}
+			if req.Method == http.MethodHead {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader("")),
+				}, nil
+			}
 			calls.Add(1)
 			select {
 			case started <- req.Context():
@@ -411,6 +418,13 @@ func TestIssue8775ManagerLazyDiscoveryPreFlightDeadlineDoesNotRecordFailure(t *t
 			if req.URL.String() != "https://oauth2.googleapis.com/token" {
 				return nil, fmt.Errorf("unexpected URL: %s", req.URL.String())
 			}
+			if req.Method == http.MethodHead {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader("")),
+				}, nil
+			}
 			oauthCalls.Add(1)
 			return issue6199AntigravityJSONResponse(req, `{"access_token":"fresh-after-deadline-8775","expires_in":3600}`), nil
 		})
@@ -476,6 +490,13 @@ func TestIssue8775ManagerLazyDiscoveryPreFlightDeadlineDoesNotRecordFailure(t *t
 			transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.String() != "https://oauth2.googleapis.com/token" {
 					return nil, fmt.Errorf("unexpected URL: %s", req.URL.String())
+				}
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
 				}
 				oauthCalls.Add(1)
 				select {

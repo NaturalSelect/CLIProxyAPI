@@ -22,6 +22,9 @@ func TestCodexExecutorSIWCRetainsRotatedTokensWhenScopeIsOmitted(t *testing.T) {
 	t.Cleanup(func() { http.DefaultTransport = previousTransport })
 	cycle := 0
 	http.DefaultTransport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodHead {
+			return &http.Response{StatusCode: http.StatusMethodNotAllowed, Body: http.NoBody, Request: req}, nil
+		}
 		if errParse := req.ParseForm(); errParse != nil {
 			t.Fatal(errParse)
 		}

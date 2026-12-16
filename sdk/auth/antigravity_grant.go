@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/json"
+	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/antigravity"
 	log "github.com/sirupsen/logrus"
 )
@@ -60,6 +61,9 @@ func NewAntigravityGrantError(status int, headers http.Header, body []byte, fall
 
 // ExchangeAntigravityGrant exchanges one refresh token using the host's credential transport.
 func ExchangeAntigravityGrant(ctx context.Context, client *http.Client, refreshToken string, now func() time.Time) (*AntigravityGrant, error) {
+	if errProbe := baseauth.ProbeOAuthEndpoint(ctx, client, antigravity.TokenEndpoint, "Antigravity"); errProbe != nil {
+		return nil, errProbe
+	}
 	form := antigravityRefreshForm(refreshToken)
 
 	httpReq, errReq := http.NewRequestWithContext(ctx, http.MethodPost, antigravity.TokenEndpoint, strings.NewReader(form.Encode()))

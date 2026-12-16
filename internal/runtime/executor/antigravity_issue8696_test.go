@@ -31,6 +31,9 @@ func TestIssue8696_AntigravityExecutorInSession401InvalidGrantPersistsAndFailsOv
 		transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			switch {
 			case req.URL.String() == "https://oauth2.googleapis.com/token":
+				if req.Method == http.MethodHead {
+					return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+				}
 				oauthCalls.Add(1)
 				return &http.Response{
 					StatusCode: http.StatusBadRequest,
@@ -202,6 +205,9 @@ func TestIssue8696_AntigravityExecutorForegroundRefreshHonors403And400Backoff(t 
 
 			transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 				if req.URL.String() == "https://oauth2.googleapis.com/token" {
+					if req.Method == http.MethodHead {
+						return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+					}
 					oauthCalls.Add(1)
 					return &http.Response{
 						StatusCode: tc.status,
@@ -296,6 +302,9 @@ func TestIssue8696_AntigravityExecutorCachedRevokedGrantOn401FailsOverWithoutOAu
 	transport := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 		switch {
 		case req.URL.String() == "https://oauth2.googleapis.com/token":
+			if req.Method == http.MethodHead {
+				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+			}
 			oauthCalls.Add(1)
 			return &http.Response{
 				StatusCode: http.StatusBadRequest,
@@ -430,6 +439,9 @@ func TestIssue8696_AntigravityExecutorCachedRevokedGrantOn401FailsOverWithoutOAu
 		rt401 := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
 			switch {
 			case req.URL.String() == "https://oauth2.googleapis.com/token":
+				if req.Method == http.MethodHead {
+					return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+				}
 				oauth401Calls.Add(1)
 				// Plain HTTP 401 without a verified TerminalOAuthGrantError payload.
 				return &http.Response{

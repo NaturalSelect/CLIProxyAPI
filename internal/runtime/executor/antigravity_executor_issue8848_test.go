@@ -47,6 +47,13 @@ func TestIssue8848DirectLoadCodeAssistCreditsProbeTokenRefresh(t *testing.T) {
 			}
 			switch req.URL.String() {
 			case "https://oauth2.googleapis.com/token":
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				oauthCalls.Add(1)
 				if deadline, ok := req.Context().Deadline(); ok {
 					remaining := time.Until(deadline)
@@ -191,6 +198,13 @@ func TestIssue8848DirectLoadCodeAssistCreditsProbeTokenRefresh(t *testing.T) {
 					}
 					switch req.URL.String() {
 					case "https://oauth2.googleapis.com/token":
+						if req.Method == http.MethodHead {
+							return &http.Response{
+								StatusCode: http.StatusOK,
+								Header:     make(http.Header),
+								Body:       io.NopCloser(strings.NewReader("")),
+							}, nil
+						}
 						oauthCalls.Add(1)
 						return &http.Response{
 							StatusCode: http.StatusOK,
@@ -271,6 +285,13 @@ func TestIssue8848DirectLoadCodeAssistCreditsProbeTokenRefresh(t *testing.T) {
 			}
 			switch req.URL.String() {
 			case "https://oauth2.googleapis.com/token":
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				oauthCalls.Add(1)
 				return &http.Response{
 					StatusCode: http.StatusInternalServerError,
@@ -344,6 +365,13 @@ func TestIssue8848DirectLoadCodeAssistCreditsProbeTokenRefresh(t *testing.T) {
 			}
 			switch req.URL.String() {
 			case "https://oauth2.googleapis.com/token":
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				oauthCalls.Add(1)
 				return &http.Response{
 					StatusCode: http.StatusInternalServerError,
@@ -422,6 +450,13 @@ func TestIssue8848DirectLoadCodeAssistCreditsProbeTokenRefresh(t *testing.T) {
 			}
 			switch req.URL.String() {
 			case "https://oauth2.googleapis.com/token":
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				oauthCalls.Add(1)
 				return &http.Response{
 					StatusCode: http.StatusOK,
@@ -506,6 +541,13 @@ func TestIssue8848DirectLoadCodeAssistCreditsProbeTokenRefresh(t *testing.T) {
 			}
 			switch req.URL.String() {
 			case "https://oauth2.googleapis.com/token":
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				oauthCalls.Add(1)
 				return &http.Response{
 					StatusCode: http.StatusOK,
@@ -650,6 +692,13 @@ func TestIssue8848DirectLoadCodeAssistCreditsProbeTokenRefresh(t *testing.T) {
 			}
 			switch req.URL.String() {
 			case "https://oauth2.googleapis.com/token":
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				form, _ := url.ParseQuery(string(bodyBytes))
 				callNum := oauthCalls.Add(1)
 				oauthMu.Lock()
@@ -786,6 +835,13 @@ func TestIssue8848DirectLoadCodeAssistCreditsProbeTokenRefresh(t *testing.T) {
 			}
 			switch req.URL.String() {
 			case "https://oauth2.googleapis.com/token":
+				if req.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     make(http.Header),
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
 				oauthCalls.Add(1)
 				return nil, errors.New("simulated background oauth transport error")
 			case "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist":

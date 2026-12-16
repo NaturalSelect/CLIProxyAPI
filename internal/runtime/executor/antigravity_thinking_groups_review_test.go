@@ -676,6 +676,9 @@ func TestAntigravityThinkingGroupsReviewRefreshReselectsChangedGrant(t *testing.
 		var body string
 		switch r.URL.Path {
 		case "/token":
+			if r.Method == http.MethodHead {
+				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: r}, nil
+			}
 			refreshCalls++
 			body = `{"access_token":"new-access","refresh_token":"new-grant","expires_in":3600}`
 		case antigravityGeneratePath:
