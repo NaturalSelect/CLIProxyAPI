@@ -676,7 +676,7 @@ upstream:
     # helper transport checks back to the measured 2.1.220 shape, so the outgoing fingerprint
     # stays consistent with the advertised version.
     # header-defaults:
-    #   user-agent: "claude-cli/2.1.321 (external, cli)"
+    #   user-agent: "claude-cli/2.1.351 (external, cli)"
     #   package-version: "0.128.0"
     #   runtime-version: "v26.12.1"
     #   os: "MacOS"
