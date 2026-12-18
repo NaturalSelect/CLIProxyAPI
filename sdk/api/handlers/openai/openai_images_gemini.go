@@ -228,9 +228,8 @@ func (h *OpenAIAPIHandler) executeGeminiImages(ctx context.Context, r geminiImag
 	return buildGeminiImagesPayload(all, promptTokens, completionTokens), firstHeaders, nil
 }
 
-func (h *OpenAIAPIHandler) handleGeminiChatImages(c *gin.Context, r geminiImagesRequest, toolJSON []byte, responseFormat, streamPrefix string, stream bool) {
-	r.AspectRatio, r.ImageSize, r.N = geminiImagesOptionsFromJSON(toolJSON)
-	r.Mask = ojson.GetBytesNoCopy(toolJSON, "input_image_mask.image_url").String()
+func (h *OpenAIAPIHandler) handleGeminiChatImages(c *gin.Context, r geminiImagesRequest, options []byte, responseFormat, streamPrefix string, stream bool) {
+	r.AspectRatio, r.ImageSize, r.N = geminiImagesOptionsFromJSON(options)
 	if !validateGeminiImagesEditInputs(c, r) {
 		return
 	}
