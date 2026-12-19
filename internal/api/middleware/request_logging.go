@@ -244,7 +244,7 @@ func (c *deferredRequestBodyCapture) Read(payload []byte) (int, error) {
 			} else if writtenBuf != len(buffered) {
 				c.captureErr = io.ErrShortWrite
 			}
-			c.memBuf.Reset()
+			c.memBuf = bytes.Buffer{}
 			if c.captureErr != nil {
 				if errClose := c.file.Close(); errClose != nil {
 					c.captureErr = fmt.Errorf("%v; close capture file: %w", c.captureErr, errClose)
@@ -355,7 +355,7 @@ func (c *deferredRequestBodyCapture) Cleanup() {
 	if errFinish := c.Finish(); errFinish != nil {
 		log.WithError(errFinish).Warn("failed to finish deferred request body capture")
 	}
-	c.memBuf.Reset()
+	c.memBuf = bytes.Buffer{}
 	if c.source == nil {
 		return
 	}
