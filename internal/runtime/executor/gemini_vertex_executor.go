@@ -2192,6 +2192,7 @@ func (e *GeminiVertexExecutor) executeInteractions(ctx context.Context, auth *cl
 	requestPath := helps.PayloadRequestPath(opts)
 	fromProtocol := opts.SourceFormat.String()
 	helps.SanitizeGeminiInteractionsUnsupportedInputIDsDoc(doc, true)
+	helps.SanitizeGeminiInteractionsToolSchemasDoc(doc)
 
 	apiKey, baseURL := vertexAPICreds(auth)
 	var projectID string
@@ -2321,6 +2322,7 @@ func (e *GeminiVertexExecutor) executeInteractionsStream(ctx context.Context, au
 	requestPath := helps.PayloadRequestPath(opts)
 	fromProtocol := opts.SourceFormat.String()
 	helps.SanitizeGeminiInteractionsUnsupportedInputIDsDoc(doc, true)
+	helps.SanitizeGeminiInteractionsToolSchemasDoc(doc)
 	helps.SetBoolIfDifferentDoc(doc, "stream", true)
 
 	apiKey, baseURL := vertexAPICreds(auth)
