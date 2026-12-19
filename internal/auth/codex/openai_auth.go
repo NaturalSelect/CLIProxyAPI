@@ -29,7 +29,7 @@ const (
 	TokenURL            = "https://auth.openai.com/oauth/token"
 	ClientID            = "app_EMoamEEZ73f0CkXaXp7hrann"
 	RedirectURI         = "http://localhost:1455/auth/callback"
-	codexRefreshTimeout = 30 * time.Second
+	codexRefreshTimeout = 2 * time.Minute
 )
 
 // CodexAuth handles the OpenAI OAuth2 authentication flow.

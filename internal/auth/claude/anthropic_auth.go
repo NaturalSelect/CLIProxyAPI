@@ -42,7 +42,7 @@ const (
 
 	claudeRefreshMinBackoff       = 5 * time.Second
 	claudeRefreshMaxBackoff       = 5 * time.Minute
-	claudeRefreshTimeout          = 30 * time.Second
+	claudeRefreshTimeout          = 2 * time.Minute
 	claudeRefreshHandshakeTimeout = 10 * time.Second
 )
 
