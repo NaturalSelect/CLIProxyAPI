@@ -74,6 +74,9 @@ func TestRefreshTokensWithRetry_NonRetryableOnlyAttemptsOnce(t *testing.T) {
 	auth := &CodexAuth{
 		httpClient: &http.Client{
 			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.Method == http.MethodHead {
+					return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
+				}
 				atomic.AddInt32(&calls, 1)
 				return &http.Response{
 					StatusCode: http.StatusBadRequest,
@@ -107,6 +110,9 @@ func TestRefreshTokens_DeduplicatesConcurrentRefreshAcrossInstances(t *testing.T
 	var once sync.Once
 
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodHead {
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
+		}
 		atomic.AddInt32(&calls, 1)
 		once.Do(func() { close(started) })
 		<-release
@@ -356,6 +362,9 @@ func TestRefreshTokensWithRetry_TerminalGrantErrorsOnlyAttemptOnce(t *testing.T)
 			auth := &CodexAuth{
 				httpClient: &http.Client{
 					Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+						if req.Method == http.MethodHead {
+							return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
+						}
 						atomic.AddInt32(&calls, 1)
 						return &http.Response{
 							StatusCode: tc.statusCode,

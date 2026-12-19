@@ -11,6 +11,7 @@ import (
 
 	"github.com/MoeForge/moego/base64"
 	"github.com/MoeForge/moego/json"
+	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	log "github.com/sirupsen/logrus"
@@ -353,6 +354,9 @@ func (a *XAIAuth) RefreshTokens(ctx context.Context, refreshToken, tokenEndpoint
 	}
 	refreshToken = strings.TrimSpace(refreshToken)
 	if strings.TrimSpace(tokenEndpoint) == "" {
+		if errProbe := baseauth.ProbeOAuthEndpoint(ctx, a.httpClient, DiscoveryURL, "xAI"); errProbe != nil {
+			return nil, errProbe
+		}
 		discovery, errDiscover := a.Discover(ctx)
 		if errDiscover != nil {
 			return nil, errDiscover
@@ -362,7 +366,11 @@ func (a *XAIAuth) RefreshTokens(ctx context.Context, refreshToken, tokenEndpoint
 	tokenEndpoint = strings.TrimSpace(tokenEndpoint)
 
 	result, err, _ := xaiRefreshGroup.Do(refreshToken, func() (interface{}, error) {
-		return a.refreshTokensSingleFlight(context.WithoutCancel(ctx), refreshToken, tokenEndpoint)
+		refreshCtx := context.WithoutCancel(ctx)
+		if errProbe := baseauth.ProbeOAuthEndpoint(refreshCtx, a.httpClient, tokenEndpoint, "xAI"); errProbe != nil {
+			return nil, errProbe
+		}
+		return a.refreshTokensSingleFlight(refreshCtx, refreshToken, tokenEndpoint)
 	})
 	if err != nil {
 		return nil, err

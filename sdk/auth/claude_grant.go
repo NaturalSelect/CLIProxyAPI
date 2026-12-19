@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	claudeauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/claude"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
@@ -27,9 +26,6 @@ func RefreshClaude(ctx context.Context, cfg *config.Config, auth *cliproxyauth.A
 		td, err = exchange(ctx, auth, refreshToken)
 	} else {
 		grantClient := NewClaudeGrantClient(cfg, auth.ProxyURL, client)
-		if errProbe := baseauth.ProbeOAuthEndpoint(ctx, grantClient.HTTPClient(), claudeauth.RefreshTokenURL, "Claude"); errProbe != nil {
-			return nil, errProbe
-		}
 		td, err = grantClient.RefreshTokensWithRetry(ctx, refreshToken, 3)
 	}
 	if err != nil {

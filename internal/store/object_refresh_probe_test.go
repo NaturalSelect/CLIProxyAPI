@@ -18,6 +18,12 @@ import (
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 )
 
+type objectRefreshTestRoundTripper func(*http.Request) (*http.Response, error)
+
+func (fn objectRefreshTestRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	return fn(req)
+}
+
 func TestRefreshProbeRecoversFromTransientOutage(t *testing.T) {
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -143,6 +149,13 @@ func TestRefreshProbeFailureIsPreSend(t *testing.T) {
 			}
 
 			svc := codex.NewCodexAuth(&config.Config{})
+			svc.SetHTTPClient(&http.Client{Transport: objectRefreshTestRoundTripper(func(req *http.Request) (*http.Response, error) {
+				if req.Method == http.MethodHead {
+					return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
+				}
+				t.Fatalf("unexpected non-HEAD request: %s %s", req.Method, req.URL)
+				return nil, nil
+			})})
 			svc.SetRefreshJournal(store)
 			_, errRefresh := svc.RefreshTokens(ctx, "valid-refresh-token")
 			if errRefresh == nil {

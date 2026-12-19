@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -548,8 +549,20 @@ func (e *realCodexJournalRefreshExecutor) ExecuteStream(context.Context, *Auth, 
 	return nil, nil
 }
 
+type outcomeTestRoundTripper func(*http.Request) (*http.Response, error)
+
+func (fn outcomeTestRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	return fn(req)
+}
+
 func (e *realCodexJournalRefreshExecutor) Refresh(ctx context.Context, auth *Auth) (*Auth, error) {
 	svc := codex.NewCodexAuth(&config.Config{})
+	svc.SetHTTPClient(&http.Client{Transport: outcomeTestRoundTripper(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodHead {
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
+		}
+		return nil, errors.New("unexpected non-HEAD request")
+	})})
 	svc.SetRefreshJournal(e.journal)
 	_, errRefresh := svc.RefreshTokens(ctx, authRefreshToken(auth))
 	if errRefresh != nil {

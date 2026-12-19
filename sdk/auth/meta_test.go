@@ -41,6 +41,9 @@ func TestMetaLoginPreservesMintSubscriptionMetadata(t *testing.T) {
 		case "/oidc/device/token/":
 			body = `{"access_token":"dca:test","token_type":"Bearer","expires_in":3600}`
 		case "/muse-code/key":
+			if req.Method == http.MethodHead {
+				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody}, nil
+			}
 			mintCalls++
 			body = `{"api_key":"LLM|minted","subs_tier_name":"Pro","subs_tier_id":"pro","is_subs_active":true,"has_payment_method":false}`
 		default:

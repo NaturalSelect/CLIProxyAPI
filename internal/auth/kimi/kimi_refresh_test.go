@@ -33,6 +33,9 @@ func TestRefreshToken_DeduplicatesConcurrentRefreshAcrossInstances(t *testing.T)
 	var once sync.Once
 
 	transport := kimiRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodHead {
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
+		}
 		atomic.AddInt32(&calls, 1)
 		once.Do(func() { close(started) })
 		<-release

@@ -54,6 +54,9 @@ func TestExportCopilotModels(t *testing.T) {
 				status := http.StatusOK
 				switch req.URL.Path {
 				case "/copilot_internal/v2/token":
+					if req.Method == http.MethodHead {
+						break
+					}
 					exchanges++
 					if req.URL.Host != "api.github.com" || req.Header.Get("Authorization") != "Bearer grant" {
 						t.Fatal("incorrect exchange request")

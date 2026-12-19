@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/json"
+	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	log "github.com/sirupsen/logrus"
@@ -560,6 +561,9 @@ func (o *ClaudeAuth) RefreshTokens(ctx context.Context, refreshToken string) (*C
 		defer cancelRefresh()
 		if errReadiness := claudeRefreshReadiness(refreshCtx); errReadiness != nil {
 			return nil, errReadiness
+		}
+		if errProbe := baseauth.ProbeOAuthEndpoint(refreshCtx, o.httpClient, RefreshTokenURL, "Claude"); errProbe != nil {
+			return nil, errProbe
 		}
 		refreshCtx = context.WithValue(refreshCtx, claudeRefreshHandshakeTimeoutContextKey{}, claudeRefreshHandshakeTimeout)
 		return o.refreshTokensSingleFlight(refreshCtx, refreshToken)

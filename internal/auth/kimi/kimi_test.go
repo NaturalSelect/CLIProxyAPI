@@ -326,6 +326,9 @@ func TestRefreshToken_CrossDomainIsolation(t *testing.T) {
 	var callsAI int32
 
 	transportCom := kimiRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodHead {
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
+		}
 		atomic.AddInt32(&callsCom, 1)
 		return &http.Response{
 			StatusCode: http.StatusOK,
@@ -340,6 +343,9 @@ func TestRefreshToken_CrossDomainIsolation(t *testing.T) {
 		}, nil
 	})
 	transportAI := kimiRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodHead {
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
+		}
 		atomic.AddInt32(&callsAI, 1)
 		return &http.Response{
 			StatusCode: http.StatusOK,

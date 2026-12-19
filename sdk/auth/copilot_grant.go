@@ -5,16 +5,12 @@ import (
 	"net/http"
 	"time"
 
-	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/copilot"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
 // RefreshCopilot installs the exchanged execution token and invalidates routes when its origin changes.
 func RefreshCopilot(ctx context.Context, client *http.Client, auth *cliproxyauth.Auth, githubToken string) (*cliproxyauth.Auth, error) {
-	if errProbe := baseauth.ProbeOAuthEndpoint(ctx, client, copilot.TokenExchangeURL, "Copilot"); errProbe != nil {
-		return nil, errProbe
-	}
 	token, err := copilot.Exchange(ctx, client, githubToken)
 	if err != nil {
 		return nil, err

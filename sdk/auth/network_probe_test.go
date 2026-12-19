@@ -9,6 +9,7 @@ import (
 	"time"
 
 	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/googleultra"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
@@ -43,6 +44,17 @@ func newFailingProbeClient(t *testing.T, postCalls *atomic.Int32, headErr error,
 
 func TestOAuthRenewalsDeferWithoutPOSTOnProbeFailure(t *testing.T) {
 	cfg := &config.Config{}
+	_, guJWK, errKey := googleultra.GenerateDPoPKey()
+	if errKey != nil {
+		t.Fatalf("GenerateDPoPKey: %v", errKey)
+	}
+	guCfg := &config.Config{
+		GoogleUltra: config.GoogleUltraConfig{
+			ClientID:      "test-client-id",
+			ClientSecret:  "test-client-secret",
+			ClientVersion: "1.0.0",
+		},
+	}
 	netErr := errors.New("dial tcp: network is unreachable")
 
 	cases := []struct {
@@ -89,8 +101,13 @@ func TestOAuthRenewalsDeferWithoutPOSTOnProbeFailure(t *testing.T) {
 			name: "google_ultra",
 			want: baseauth.ErrRefreshDeferred,
 			run: func(ctx context.Context, client *http.Client) error {
-				auth := &cliproxyauth.Auth{ID: "gu-probe", Provider: "google-ultra", Metadata: map[string]any{"refresh_token": "rt"}}
-				_, err := RefreshGoogleUltra(ctx, cfg, auth, client, "")
+				auth := &cliproxyauth.Auth{
+					ID:       "gu-probe",
+					Provider: "google-ultra",
+					Metadata: map[string]any{"refresh_token": "rt"},
+					Storage:  &googleultra.GoogleUltraTokenStorage{DPoP: &googleultra.DPoPConfig{JWK: guJWK}},
+				}
+				_, err := RefreshGoogleUltra(ctx, guCfg, auth, client, "")
 				return err
 			},
 		},

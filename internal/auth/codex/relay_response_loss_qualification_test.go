@@ -22,6 +22,9 @@ func TestRelayQualificationAmbiguousRefreshMustNotReplay(t *testing.T) {
 			defer resetCodexRefreshGroupForTest()
 			var calls atomic.Int32
 			auth := &CodexAuth{httpClient: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.Method == http.MethodHead {
+					return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
+				}
 				calls.Add(1)
 				if stage == "ambiguous-transport" {
 					return nil, errors.New("synthetic reset after request acceptance unknown")

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/json"
+	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 )
 
 const Provider = "copilot"
@@ -224,6 +225,9 @@ func GetAccount(ctx context.Context, client *http.Client, githubToken string) (A
 }
 
 func Exchange(ctx context.Context, client *http.Client, githubToken string) (Token, error) {
+	if errProbe := baseauth.ProbeOAuthEndpoint(ctx, client, TokenExchangeURL, "Copilot"); errProbe != nil {
+		return Token{}, errProbe
+	}
 	var token Token
 	err := RequestJSON(ctx, client, githubAPI+"/copilot_internal/v2/token", githubToken, nil, &token)
 	if err == nil && (token.Value == "" || token.ExpiresAt <= time.Now().Unix()) {

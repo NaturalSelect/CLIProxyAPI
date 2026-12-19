@@ -221,6 +221,10 @@ func TestBuildTokenDataOmitsExpireWhenExpiresInZero(t *testing.T) {
 func TestRefreshTokensPostsClientIDAndRefreshToken(t *testing.T) {
 	var gotForm url.Values
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		if r.Method != http.MethodPost {
 			t.Fatalf("method = %s, want POST", r.Method)
 		}
@@ -270,6 +274,10 @@ func TestRefreshTokens_DeduplicatesConcurrentRefresh(t *testing.T) {
 	var once sync.Once
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		atomic.AddInt32(&calls, 1)
 		once.Do(func() { close(started) })
 		<-release

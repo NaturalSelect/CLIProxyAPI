@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	kimiauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/kimi"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
@@ -30,9 +29,6 @@ func RefreshKimi(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Aut
 	client := kimiauth.NewDeviceFlowClientWithDomainDeviceIDAndProxyURL(cfg, domain, KimiDeviceID(auth), auth.ProxyURL)
 	if httpClient != nil {
 		client.SetHTTPClient(httpClient)
-	}
-	if errProbe := baseauth.ProbeOAuthEndpoint(ctx, client.HTTPClient(), client.TokenURL(), "Kimi"); errProbe != nil {
-		return nil, errProbe
 	}
 	td, err := client.RefreshToken(ctx, refreshToken)
 	if err != nil {

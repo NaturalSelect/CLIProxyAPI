@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -376,6 +377,13 @@ func TestFileRefreshClaimReadOnlyJournalDirIsPreSend(t *testing.T) {
 	}
 
 	auth := NewCodexAuth(nil)
+	auth.httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodHead {
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
+		}
+		t.Fatalf("unexpected non-HEAD request: %s %s", req.Method, req.URL)
+		return nil, nil
+	})
 	auth.SetRefreshJournal(&FileRefreshJournal{Dir: dir})
 	_, errSIWC := auth.RefreshSIWCTokens(context.Background(), "siwc-grant", "client-id", "device-id")
 	if errSIWC == nil {

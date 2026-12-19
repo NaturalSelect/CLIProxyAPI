@@ -823,6 +823,10 @@ func TestAPICallRefreshesExpiredXAIOAuthToken(t *testing.T) {
 	var refreshCalls atomic.Int32
 	var refreshMethod, refreshGrantType, refreshToken string
 	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		refreshCalls.Add(1)
 		refreshMethod = r.Method
 		_ = r.ParseForm()
@@ -1382,6 +1386,10 @@ func TestAPICallRefreshesWhenOnlyIDTokenPresentWithRefreshToken(t *testing.T) {
 
 	var refreshCalls atomic.Int32
 	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		refreshCalls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{

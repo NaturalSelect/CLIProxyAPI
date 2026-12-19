@@ -16,6 +16,9 @@ func TestExpiredSameGrantReceiptRequiresRecovery(t *testing.T) {
 	journal := &memoryRefreshJournal{}
 	calls := 0
 	auth := &CodexAuth{refreshJournal: journal, httpClient: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodHead {
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
+		}
 		calls++
 		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Request: req, Body: io.NopCloser(strings.NewReader(`{"access_token":"new-access","refresh_token":"same-grant","expires_in":3600}`))}, nil
 	})}}

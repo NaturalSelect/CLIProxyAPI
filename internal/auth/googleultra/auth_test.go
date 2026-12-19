@@ -299,6 +299,10 @@ func TestRefreshTokens_DPoPNonceRetryAndRotation(t *testing.T) {
 	var proofs []decodedDPoP
 	callCount := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		callCount++
 		decoded := decodeDPoPForTest(t, r.Header.Get("DPoP"))
 		verifyDPoPSignature(t, decoded)
@@ -359,6 +363,10 @@ func TestRefreshTokens_ClockSkewRetryAndStopsAfterOneRetry(t *testing.T) {
 
 	var iats []int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		decoded := decodeDPoPForTest(t, r.Header.Get("DPoP"))
 		verifyDPoPSignature(t, decoded)
 		iats = append(iats, int64(decoded.claims["iat"].(float64)))

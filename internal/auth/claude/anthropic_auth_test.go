@@ -284,7 +284,10 @@ func TestRefreshTokensWithRetry_DoesNotReplayAfterResponseReadError(t *testing.T
 	var calls int32
 	auth := &ClaudeAuth{
 		httpClient: &http.Client{
-			Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.Method == http.MethodHead {
+					return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
+				}
 				atomic.AddInt32(&calls, 1)
 				return &http.Response{
 					StatusCode: http.StatusOK,
@@ -311,7 +314,10 @@ func TestRefreshTokensWithRetry_DoesNotReplayAfterJSONDecodeError(t *testing.T) 
 	var calls int32
 	auth := &ClaudeAuth{
 		httpClient: &http.Client{
-			Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.Method == http.MethodHead {
+					return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
+				}
 				atomic.AddInt32(&calls, 1)
 				return &http.Response{
 					StatusCode: http.StatusOK,
@@ -362,6 +368,9 @@ func TestRefreshTokensWithRetry_429BlocksImmediateReplay(t *testing.T) {
 	auth := &ClaudeAuth{
 		httpClient: &http.Client{
 			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.Method == http.MethodHead {
+					return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
+				}
 				atomic.AddInt32(&calls, 1)
 				return &http.Response{
 					StatusCode: http.StatusTooManyRequests,
@@ -411,6 +420,9 @@ func TestRefreshTokens_DeduplicatesConcurrentRefresh(t *testing.T) {
 			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				switch req.URL.String() {
 				case RefreshTokenURL:
+					if req.Method == http.MethodHead {
+						return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
+					}
 					atomic.AddInt32(&tokenCalls, 1)
 					once.Do(func() { close(started) })
 					<-release
@@ -496,6 +508,9 @@ func TestRefreshTokensUsesNative220ControlPlaneShape(t *testing.T) {
 			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				switch req.URL.String() {
 				case RefreshTokenURL:
+					if req.Method == http.MethodHead {
+						return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
+					}
 					if req.Method != http.MethodPost {
 						t.Fatalf("refresh method = %s, want POST", req.Method)
 					}
@@ -989,6 +1004,9 @@ func TestRefreshTokens_AccountOnHoldExposesStatusAndCode(t *testing.T) {
 			auth := &ClaudeAuth{
 				httpClient: &http.Client{
 					Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+						if req.Method == http.MethodHead {
+							return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
+						}
 						attempts.Add(1)
 						return &http.Response{
 							StatusCode: tc.statusCode,

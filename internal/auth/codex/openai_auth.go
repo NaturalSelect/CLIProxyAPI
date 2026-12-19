@@ -17,6 +17,7 @@ import (
 
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
+	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	log "github.com/sirupsen/logrus"
@@ -235,6 +236,9 @@ func (o *CodexAuth) RefreshTokens(ctx context.Context, refreshToken string) (*Co
 	defer cancelRefresh()
 	call.err = codexRefreshReadiness(refreshCtx, "Codex")
 	if call.err == nil {
+		call.err = baseauth.ProbeOAuthEndpoint(refreshCtx, o.httpClient, TokenURL, "Codex")
+	}
+	if call.err == nil {
 		call.tokens, call.err = journalRefresh(refreshCtx, o.journal(ctx), ClientID, refreshToken, func() (*CodexTokenData, error) {
 			return o.refreshTokensSingleFlight(refreshCtx, refreshToken)
 		}, decodeRefreshReceipt)
@@ -371,7 +375,7 @@ func (o *CodexAuth) RefreshTokensWithRetry(ctx context.Context, refreshToken str
 		if err == nil {
 			return tokenData, nil
 		}
-		if errors.Is(err, context.Canceled) || errors.Is(err, ErrSIWCRefreshDeferred) {
+		if errors.Is(err, context.Canceled) || errors.Is(err, ErrSIWCRefreshDeferred) || errors.Is(err, baseauth.ErrRefreshDeferred) {
 			return nil, err
 		}
 		if isNonRetryableRefreshErr(err) {

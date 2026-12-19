@@ -13,6 +13,7 @@ import (
 
 	"github.com/MoeForge/moego/base64"
 	"github.com/MoeForge/moego/json"
+	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	log "github.com/sirupsen/logrus"
@@ -286,6 +287,10 @@ func (a *GoogleUltraAuth) RefreshTokens(ctx context.Context, refreshToken string
 	form.Set("refresh_token", refreshToken)
 	form.Set("client_id", settings.ClientID)
 	form.Set("client_secret", settings.ClientSecret)
+
+	if errProbe := baseauth.ProbeOAuthEndpoint(ctx, a.httpClient, a.TokenURL(), "GoogleUltra"); errProbe != nil {
+		return nil, errProbe
+	}
 
 	tokenResp, errToken := a.requestToken(ctx, form, priv, strings.TrimSpace(dpopCfg.Nonce))
 	if errToken != nil {

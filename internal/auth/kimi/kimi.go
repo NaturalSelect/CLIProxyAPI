@@ -15,6 +15,7 @@ import (
 
 	"github.com/MoeForge/moego/json"
 	"github.com/google/uuid"
+	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/buildinfo"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
@@ -592,7 +593,11 @@ func (c *DeviceFlowClient) RefreshToken(ctx context.Context, refreshToken string
 	flightKey := c.tokenURL() + ":" + refreshToken
 
 	result, err, _ := kimiRefreshGroup.Do(flightKey, func() (interface{}, error) {
-		return c.refreshTokenSingleFlight(context.WithoutCancel(ctx), refreshToken)
+		refreshCtx := context.WithoutCancel(ctx)
+		if errProbe := baseauth.ProbeOAuthEndpoint(refreshCtx, c.httpClient, c.tokenURL(), "Kimi"); errProbe != nil {
+			return nil, errProbe
+		}
+		return c.refreshTokenSingleFlight(refreshCtx, refreshToken)
 	})
 	if err != nil {
 		return nil, err

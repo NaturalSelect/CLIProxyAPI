@@ -17,6 +17,7 @@ import (
 	"github.com/MoeForge/moego/base64"
 	"github.com/MoeForge/moego/ojson"
 	"github.com/MoeForge/moego/regexp"
+	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/sync/singleflight"
 )
@@ -342,6 +343,9 @@ func (o *CodexAuth) RefreshSIWCTokens(ctx context.Context, refreshToken, clientI
 		if errReadiness := siwcRefreshReadiness(refreshCtx); errReadiness != nil {
 			return nil, errReadiness
 		}
+		if errProbe := baseauth.ProbeOAuthEndpoint(refreshCtx, o.httpClient, siwcTokenEndpointURL, "SIWC"); errProbe != nil {
+			return nil, errProbe
+		}
 		form := url.Values{
 			"grant_type":    {"refresh_token"},
 			"client_id":     {clientID},
@@ -380,7 +384,7 @@ func (o *CodexAuth) RefreshSIWCTokensWithRetry(ctx context.Context, refreshToken
 		if errRefresh == nil {
 			return tokenData, nil
 		}
-		if errors.Is(errRefresh, context.Canceled) || errors.Is(errRefresh, ErrSIWCRefreshDeferred) {
+		if errors.Is(errRefresh, context.Canceled) || errors.Is(errRefresh, ErrSIWCRefreshDeferred) || errors.Is(errRefresh, baseauth.ErrRefreshDeferred) {
 			return nil, errRefresh
 		}
 		if isNonRetryableRefreshErr(errRefresh) {

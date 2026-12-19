@@ -19,6 +19,9 @@ func TestRefreshOutcomeSurvivesLaterCallAndNewClient(t *testing.T) {
 	cfg := &config.Config{AuthDir: t.TempDir()}
 	calls := 0
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodHead {
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
+		}
 		calls++
 		if errParse := req.ParseForm(); errParse != nil {
 			t.Fatal(errParse)
@@ -53,7 +56,10 @@ func TestRefreshOutcomeSurvivesLaterCallAndNewClient(t *testing.T) {
 func TestRefreshJournalSurvivesProcessRestart(t *testing.T) {
 	if dir := os.Getenv("CLIPROXY_TEST_REFRESH_JOURNAL"); dir != "" {
 		auth := NewCodexAuth(&config.Config{AuthDir: dir})
-		auth.httpClient.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+		auth.httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if req.Method == http.MethodHead {
+				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
+			}
 			t.Fatal("unresolved grant replayed after restart")
 			return nil, nil
 		})
@@ -66,7 +72,12 @@ func TestRefreshJournalSurvivesProcessRestart(t *testing.T) {
 	}
 	dir := t.TempDir()
 	auth := NewCodexAuth(&config.Config{AuthDir: dir})
-	auth.httpClient.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, io.ErrUnexpectedEOF })
+	auth.httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodHead {
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
+		}
+		return nil, io.ErrUnexpectedEOF
+	})
 	if _, errRefresh := auth.RefreshTokens(context.Background(), "restart-grant"); !IsRefreshOutcomeUnknown(errRefresh) {
 		t.Fatal(errRefresh)
 	}
@@ -85,6 +96,9 @@ func TestRefreshReceiptFollowsLaterRotation(t *testing.T) {
 	auth := NewCodexAuth(&config.Config{AuthDir: t.TempDir()})
 	calls := 0
 	auth.httpClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodHead {
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
+		}
 		calls++
 		if errParse := req.ParseForm(); errParse != nil {
 			t.Fatal(errParse)
@@ -111,6 +125,9 @@ func TestSIWCUnknownOutcomeMustNotReplay(t *testing.T) {
 	t.Cleanup(resetCodexRefreshGroupForTest)
 	calls := 0
 	auth := &CodexAuth{httpClient: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodHead {
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
+		}
 		calls++
 		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: &qualificationLostBody{}, Request: req}, nil
 	})}}
@@ -130,6 +147,9 @@ func TestRefreshRedirectCannotReplayGrant(t *testing.T) {
 	t.Cleanup(resetCodexRefreshGroupForTest)
 	calls := 0
 	auth := &CodexAuth{httpClient: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodHead {
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
+		}
 		calls++
 		if calls == 1 {
 			return &http.Response{StatusCode: 307, Header: http.Header{"Location": []string{"https://auth.openai.com/redirected"}}, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
@@ -149,6 +169,9 @@ func TestRefreshHTTPFailureDoesNotProveReplaySafe(t *testing.T) {
 			t.Cleanup(resetCodexRefreshGroupForTest)
 			calls := 0
 			auth := &CodexAuth{httpClient: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.Method == http.MethodHead {
+					return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
+				}
 				calls++
 				return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"error":"unavailable"}`)), Request: req}, nil
 			})}}

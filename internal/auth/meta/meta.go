@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/json"
+	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	log "github.com/sirupsen/logrus"
@@ -443,6 +444,9 @@ func (a *MetaAuth) MintAPIKey(ctx context.Context, dcaToken string) (*MintedKeyR
 		} else {
 			mintURL = "https://api.meta.ai/muse-code/key"
 		}
+	}
+	if errProbe := baseauth.ProbeOAuthEndpoint(ctx, a.httpClient, mintURL, "Meta"); errProbe != nil {
+		return nil, errProbe
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, mintURL, bytes.NewReader(reqBody))
 	if err != nil {

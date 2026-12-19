@@ -55,6 +55,15 @@ func newRedirectedTransport(t *testing.T, server *httptest.Server, dialOverride 
 	return cloned
 }
 
+func wrapHeadOK(rt http.RoundTripper) http.RoundTripper {
+	return roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodHead {
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
+		}
+		return rt.RoundTrip(req)
+	})
+}
+
 func TestRefreshTokensReleasesClaimAfterPreSendFailures(t *testing.T) {
 	resetCodexRefreshGroupForTest()
 	t.Cleanup(resetCodexRefreshGroupForTest)
@@ -62,6 +71,10 @@ func TestRefreshTokensReleasesClaimAfterPreSendFailures(t *testing.T) {
 	newTokenServer := func(t *testing.T, calls *atomic.Int32) *httptest.Server {
 		t.Helper()
 		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.Method == http.MethodHead {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
 			calls.Add(1)
 			if errParse := req.ParseForm(); errParse != nil {
 				t.Errorf("parse form: %v", errParse)
@@ -272,7 +285,7 @@ func TestRefreshTokensReleasesClaimAfterPreSendFailures(t *testing.T) {
 		t.Cleanup(clientTransport.CloseIdleConnections)
 
 		auth := NewCodexAuth(cfg)
-		auth.httpClient.Transport = clientTransport
+		auth.httpClient.Transport = wrapHeadOK(clientTransport)
 		tokens, errRefresh := auth.RefreshTokensWithRetry(context.Background(), "wake-proxy-grant", 2)
 		if errRefresh != nil || tokens == nil || tokens.AccessToken != "recovered-access" {
 			t.Fatalf("proxy CONNECT 401 aborted refresh or locked grant: tokens=%+v, err=%v", tokens, errRefresh)
@@ -319,7 +332,7 @@ func TestRefreshTokensReleasesClaimAfterPreSendFailures(t *testing.T) {
 			return dialer.DialContext(ctx, network, postHandshakeListener.Addr().String())
 		})
 		auth := NewCodexAuth(cfg)
-		auth.httpClient.Transport = transport
+		auth.httpClient.Transport = wrapHeadOK(transport)
 		_, errFirst := auth.RefreshTokensWithRetry(context.Background(), "post-send-grant", 3)
 		if !IsRefreshOutcomeUnknown(errFirst) {
 			t.Fatalf("post-handshake disconnect must remain unknown outcome, got: %v", errFirst)
@@ -336,6 +349,10 @@ func TestSIWCRefreshReleasesClaimAfterPreSendFailure(t *testing.T) {
 
 	var serverCalls atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		serverCalls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"access_token":"siwc-recovered","refresh_token":"siwc-next","expires_in":3600,"scope":"openid chatgpt.tokens.use.direct"}`)
@@ -434,7 +451,13 @@ func TestSIWCRefreshZeroByteTransportFailureDoesNotPoisonJournal_Issue8582(t *te
 
 	t.Run("stale_pooled_idle_connection_zero_byte_write", func(t *testing.T) {
 		var tokenCalls atomic.Int32
+		var failFirstConn atomic.Bool
 		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.Method == http.MethodHead {
+				failFirstConn.Store(true)
+				w.WriteHeader(http.StatusOK)
+				return
+			}
 			if req.URL.Path == "/warmup" {
 				w.WriteHeader(http.StatusOK)
 				_, _ = io.WriteString(w, "ok")
@@ -450,7 +473,6 @@ func TestSIWCRefreshZeroByteTransportFailureDoesNotPoisonJournal_Issue8582(t *te
 		t.Cleanup(restoreEndpoint)
 
 		var dialCount atomic.Int32
-		var failFirstConn atomic.Bool
 		transport := newRedirectedTransport(t, server, func(ctx context.Context, network, targetAddr string) (net.Conn, error) {
 			var dialer net.Dialer
 			conn, errDial := dialer.DialContext(ctx, network, targetAddr)
@@ -471,7 +493,6 @@ func TestSIWCRefreshZeroByteTransportFailureDoesNotPoisonJournal_Issue8582(t *te
 		}
 		_, _ = io.ReadAll(warmResp.Body)
 		_ = warmResp.Body.Close()
-		failFirstConn.Store(true)
 
 		cfg := &config.Config{AuthDir: t.TempDir()}
 		auth := NewCodexAuth(cfg)
@@ -499,7 +520,13 @@ func TestSIWCRefreshZeroByteTransportFailureDoesNotPoisonJournal_Issue8582(t *te
 
 	t.Run("zero_byte_wire_write_after_tls_handshake_on_h2_capable_server_releases_claim", func(t *testing.T) {
 		var tokenCalls atomic.Int32
+		var headDone atomic.Bool
 		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.Method == http.MethodHead {
+				headDone.Store(true)
+				w.WriteHeader(http.StatusOK)
+				return
+			}
 			tokenCalls.Add(1)
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"access_token":"siwc-recovered-zero","refresh_token":"siwc-next-zero","expires_in":3600,"scope":"openid chatgpt.tokens.use.direct"}`)
@@ -532,7 +559,7 @@ func TestSIWCRefreshZeroByteTransportFailureDoesNotPoisonJournal_Issue8582(t *te
 		// proving HTTP/2 control frames do not pollute the wire count and zero-byte writes release the claim.
 		traceCtx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
 			GotConn: func(httptrace.GotConnInfo) {
-				if armZeroFail.Load() {
+				if armZeroFail.Load() && headDone.Load() {
 					failWireZero.Store(true)
 				}
 			},
@@ -563,7 +590,13 @@ func TestSIWCRefreshZeroByteTransportFailureDoesNotPoisonJournal_Issue8582(t *te
 	})
 
 	t.Run("partial_wire_write_after_tls_handshake_stays_unknown_outcome", func(t *testing.T) {
+		var headDone atomic.Bool
 		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.Method == http.MethodHead {
+				headDone.Store(true)
+				w.WriteHeader(http.StatusOK)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"access_token":"should-not-retry","refresh_token":"should-not-retry","expires_in":3600,"scope":"openid chatgpt.tokens.use.direct"}`)
 		}))
@@ -588,7 +621,9 @@ func TestSIWCRefreshZeroByteTransportFailureDoesNotPoisonJournal_Issue8582(t *te
 
 		traceCtx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
 			GotConn: func(httptrace.GotConnInfo) {
-				failWirePartial.Store(true)
+				if headDone.Load() {
+					failWirePartial.Store(true)
+				}
 			},
 		})
 		_, errFirst := auth.RefreshSIWCTokens(traceCtx, "siwc-partial-wire-grant", "oaiapp_partial", "550e8400-e29b-41d4-a716-446655440000")
@@ -599,7 +634,13 @@ func TestSIWCRefreshZeroByteTransportFailureDoesNotPoisonJournal_Issue8582(t *te
 
 	t.Run("custom_dial_tls_preserves_h2_alpn_and_stays_conservative_on_zero_return", func(t *testing.T) {
 		var observedProto atomic.Int32
+		var headDone atomic.Bool
 		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.Method == http.MethodHead {
+				headDone.Store(true)
+				w.WriteHeader(http.StatusOK)
+				return
+			}
 			observedProto.Store(int32(req.ProtoMajor))
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"access_token":"siwc-h2-access","refresh_token":"siwc-h2-refresh","expires_in":3600,"scope":"openid chatgpt.tokens.use.direct"}`)
@@ -647,6 +688,7 @@ func TestSIWCRefreshZeroByteTransportFailureDoesNotPoisonJournal_Issue8582(t *te
 
 		// Part B: custom DialTLSContext where underlying TCP wrote partial TLS record bytes
 		// even though tls.Conn.Write returns (0, err) must stay RefreshOutcomeUnknownError.
+		headDone.Store(false)
 		var failUnderlyingPartial atomic.Bool
 		partialTLSTransport := newRedirectedTransport(t, server, nil)
 		partialTLSTransport.DialContext = nil
@@ -670,7 +712,9 @@ func TestSIWCRefreshZeroByteTransportFailureDoesNotPoisonJournal_Issue8582(t *te
 		authPartial.httpClient.Transport = partialTLSTransport
 		partialCtx := httptrace.WithClientTrace(context.Background(), &httptrace.ClientTrace{
 			GotConn: func(httptrace.GotConnInfo) {
-				failUnderlyingPartial.Store(true)
+				if headDone.Load() {
+					failUnderlyingPartial.Store(true)
+				}
 			},
 		})
 		_, errPartial := authPartial.RefreshSIWCTokens(partialCtx, "siwc-custom-tls-partial", "oaiapp_tls_partial", "550e8400-e29b-41d4-a716-446655440000")

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	codexauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth/codex"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
@@ -36,9 +35,6 @@ func NewCodexGrantClient(cfg *config.Config, proxy string, client *http.Client) 
 func RefreshCodexOuter(ctx context.Context, svc *codexauth.CodexAuth, auth *cliproxyauth.Auth, refreshToken string) (bool, error) {
 	if strings.TrimSpace(refreshToken) == "" {
 		return false, nil
-	}
-	if errProbe := baseauth.ProbeOAuthEndpoint(ctx, svc.HTTPClient(), codexauth.TokenURL, "Codex"); errProbe != nil {
-		return false, errProbe
 	}
 	if err := svc.PreserveLegacyClaim(ctx, auth.Metadata); err != nil {
 		return false, err
@@ -122,9 +118,6 @@ func RefreshCodexSIWC(ctx context.Context, svc *codexauth.CodexAuth, fields map[
 	grant, _ := fields["refresh_token"].(string)
 	client, _ := fields["client_id"].(string)
 	device, _ := fields["device_id"].(string)
-	if errProbe := baseauth.ProbeOAuthEndpoint(ctx, svc.HTTPClient(), codexauth.SIWCTokenURL, "SIWC"); errProbe != nil {
-		return nil, codexauth.WrapSIWCRefreshError(errProbe)
-	}
 	data, err := svc.RefreshSIWCTokensWithRetry(ctx, grant, client, device, 3)
 	if err != nil {
 		return nil, err
