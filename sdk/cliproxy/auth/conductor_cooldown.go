@@ -3372,6 +3372,9 @@ func (m *Manager) updateSessionAffinity(result Result) {
 
 func (m *Manager) recordExecutionResult(ctx context.Context, result Result, auth *Auth, ephemeral bool) {
 	if auth != nil {
+		if !result.accountIDCaptured {
+			result.captureConfiguredAccountID(auth)
+		}
 		if result.CredentialVersion == 0 {
 			result.CredentialVersion = auth.CredentialVersion
 		}
