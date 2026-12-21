@@ -215,6 +215,7 @@ func TestRequestLoggingMiddlewareCapturesLargeErrorRequestAndDeferredAPIRequest(
 
 	logsDir := t.TempDir()
 	logger := logging.NewFileRequestLogger(false, logsDir, "", 10)
+	logger.EnableAsyncWrites()
 	payload := append([]byte(`{"marker":"large-error-body","padding":"`), bytes.Repeat([]byte("x"), int(maxErrorOnlyCapturedRequestBodyBytes))...)
 	payload = append(payload, []byte(`"}`)...)
 	upstreamBody := []byte(`{"model":"upstream-model","input":"translated"}`)
@@ -245,6 +246,7 @@ func TestRequestLoggingMiddlewareCapturesLargeErrorRequestAndDeferredAPIRequest(
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
+	logger.Close()
 
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("response status = %d, want %d", response.Code, http.StatusBadRequest)
@@ -259,6 +261,9 @@ func TestRequestLoggingMiddlewareCapturesLargeErrorRequestAndDeferredAPIRequest(
 			logPath = logsDir + string(os.PathSeparator) + entry.Name()
 			break
 		}
+	}
+	if len(entries) != 1 {
+		t.Fatalf("expected only the error log after async cleanup, got %d entries", len(entries))
 	}
 	if logPath == "" {
 		t.Fatal("forced error log was not created")
