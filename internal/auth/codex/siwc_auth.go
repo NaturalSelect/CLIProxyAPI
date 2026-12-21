@@ -19,7 +19,6 @@ import (
 	"github.com/MoeForge/moego/regexp"
 	baseauth "github.com/router-for-me/CLIProxyAPI/v8/internal/auth"
 	log "github.com/sirupsen/logrus"
-	"golang.org/x/sync/singleflight"
 )
 
 // OAuth configuration constants for OpenAI Sign in with ChatGPT (SIWC).
@@ -42,7 +41,7 @@ const (
 var (
 	siwcUUIDPattern      = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	siwcTokenEndpointURL = SIWCTokenURL
-	siwcRefreshGroup     singleflight.Group
+	siwcRefreshGroup     baseauth.RefreshSingleFlight[*CodexSIWCTokenData]
 )
 
 // OverrideSIWCTokenEndpointURLForTest overrides the SIWC token endpoint URL for tests and returns a restore function.
@@ -336,31 +335,38 @@ func (o *CodexAuth) RefreshSIWCTokens(ctx context.Context, refreshToken, clientI
 		ctx = context.Background()
 	}
 
+	skipReadiness := baseauth.ShouldSkipRefreshReadiness(ctx)
 	sfKey := clientID + ":" + refreshToken
-	result, errSF, _ := siwcRefreshGroup.Do(sfKey, func() (any, error) {
-		refreshCtx, cancelRefresh := context.WithTimeout(context.WithoutCancel(ctx), codexRefreshTimeout)
-		defer cancelRefresh()
-		if errReadiness := siwcRefreshReadiness(refreshCtx); errReadiness != nil {
-			return nil, errReadiness
-		}
-		if errProbe := baseauth.ProbeOAuthEndpoint(refreshCtx, o.httpClient, siwcTokenEndpointURL, "SIWC"); errProbe != nil {
-			return nil, errProbe
-		}
-		form := url.Values{
-			"grant_type":    {"refresh_token"},
-			"client_id":     {clientID},
-			"refresh_token": {refreshToken},
-			"resource":      {SIWCResource},
-		}
-		return journalRefresh(refreshCtx, o.journal(ctx), clientID, refreshToken, func() (*CodexSIWCTokenData, error) {
-			return o.requestSIWCToken(refreshCtx, form, clientID, deviceID, false)
-		}, decodeSIWCRefreshReceipt)
-	})
+	tokenData, errSF := siwcRefreshGroup.Do(
+		ctx,
+		sfKey,
+		skipReadiness,
+		func(callCtx context.Context) error {
+			readinessCtx, cancelReadiness := context.WithTimeout(context.WithoutCancel(callCtx), codexRefreshTimeout)
+			defer cancelReadiness()
+			return siwcRefreshReadiness(readinessCtx)
+		},
+		func(callCtx context.Context) (*CodexSIWCTokenData, error) {
+			refreshCtx, cancelRefresh := context.WithTimeout(context.WithoutCancel(callCtx), codexRefreshTimeout)
+			defer cancelRefresh()
+			if errProbe := baseauth.ProbeOAuthEndpoint(refreshCtx, o.httpClient, siwcTokenEndpointURL, "SIWC"); errProbe != nil {
+				return nil, errProbe
+			}
+			form := url.Values{
+				"grant_type":    {"refresh_token"},
+				"client_id":     {clientID},
+				"refresh_token": {refreshToken},
+				"resource":      {SIWCResource},
+			}
+			return journalRefresh(refreshCtx, o.journal(callCtx), clientID, refreshToken, func() (*CodexSIWCTokenData, error) {
+				return o.requestSIWCToken(refreshCtx, form, clientID, deviceID, false)
+			}, decodeSIWCRefreshReceipt)
+		},
+	)
 	if errSF != nil {
 		return nil, WrapSIWCRefreshError(errSF)
 	}
-	tokenData, ok := result.(*CodexSIWCTokenData)
-	if !ok || tokenData == nil {
+	if tokenData == nil {
 		return nil, WrapSIWCRefreshError(fmt.Errorf("SIWC token refresh failed: invalid single-flight result"))
 	}
 	return tokenData, nil

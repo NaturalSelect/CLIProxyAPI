@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/MoeForge/moego/json"
@@ -41,13 +40,7 @@ type CodexAuth struct {
 	refreshJournal    RefreshJournal
 }
 
-var codexRefreshGroup sync.Map // refresh token -> *outerRefreshCall
-
-type outerRefreshCall struct {
-	done   chan struct{}
-	tokens *CodexTokenData
-	err    error
-}
+var codexRefreshGroup baseauth.RefreshSingleFlight[*CodexTokenData]
 
 // NewCodexAuth creates a new CodexAuth service instance.
 // It initializes an HTTP client with proxy settings from the provided configuration.
@@ -216,34 +209,27 @@ func (o *CodexAuth) RefreshTokens(ctx context.Context, refreshToken string) (*Co
 	if ctx == nil {
 		ctx = context.Background()
 	}
-
-	call := &outerRefreshCall{done: make(chan struct{})}
-	active, joined := codexRefreshGroup.LoadOrStore(refreshToken, call)
-	if joined {
-		other := active.(*outerRefreshCall)
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-other.done:
-			if err := ctx.Err(); err != nil {
-				return nil, err
+	skipReadiness := baseauth.ShouldSkipRefreshReadiness(ctx)
+	return codexRefreshGroup.DoCancellable(
+		ctx,
+		refreshToken,
+		skipReadiness,
+		func(callCtx context.Context) error {
+			readinessCtx, cancelReadiness := context.WithTimeout(context.WithoutCancel(callCtx), codexRefreshTimeout)
+			defer cancelReadiness()
+			return codexRefreshReadiness(readinessCtx, "Codex")
+		},
+		func(callCtx context.Context) (*CodexTokenData, error) {
+			refreshCtx, cancelRefresh := context.WithTimeout(context.WithoutCancel(callCtx), codexRefreshTimeout)
+			defer cancelRefresh()
+			if errProbe := baseauth.ProbeOAuthEndpoint(refreshCtx, o.httpClient, TokenURL, "Codex"); errProbe != nil {
+				return nil, errProbe
 			}
-			return other.tokens, other.err
-		}
-	}
-	defer func() { close(call.done); codexRefreshGroup.Delete(refreshToken) }()
-	refreshCtx, cancelRefresh := context.WithTimeout(context.WithoutCancel(ctx), codexRefreshTimeout)
-	defer cancelRefresh()
-	call.err = codexRefreshReadiness(refreshCtx, "Codex")
-	if call.err == nil {
-		call.err = baseauth.ProbeOAuthEndpoint(refreshCtx, o.httpClient, TokenURL, "Codex")
-	}
-	if call.err == nil {
-		call.tokens, call.err = journalRefresh(refreshCtx, o.journal(ctx), ClientID, refreshToken, func() (*CodexTokenData, error) {
-			return o.refreshTokensSingleFlight(refreshCtx, refreshToken)
-		}, decodeRefreshReceipt)
-	}
-	return call.tokens, call.err
+			return journalRefresh(refreshCtx, o.journal(callCtx), ClientID, refreshToken, func() (*CodexTokenData, error) {
+				return o.refreshTokensSingleFlight(refreshCtx, refreshToken)
+			}, decodeRefreshReceipt)
+		},
+	)
 }
 
 func (o *CodexAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken string) (*CodexTokenData, error) {
