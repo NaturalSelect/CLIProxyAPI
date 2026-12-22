@@ -5,6 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
@@ -124,7 +125,7 @@ func TestCodexStreamResultSnapshotsConsumersBeforeReleasingOriginal(t *testing.T
 	opts := cliproxyexecutor.Options{SourceFormat: translator.FormatOpenAIResponse, OriginalRequest: []byte(original)}
 	start := func(seq uint64) (chan cliproxyexecutor.StreamChunk, *cliproxyexecutor.StreamResult) {
 		remaining := make(chan cliproxyexecutor.StreamChunk)
-		return remaining, m.wrapStreamResult(t.Context(), a, "codex", "model", "model", nil, nil, remaining, OAuthModelAliasResult{}, false, opts, seq)
+		return remaining, m.wrapStreamResult(t.Context(), a, "codex", "model", "model", nil, time.Time{}, nil, remaining, OAuthModelAliasResult{}, false, opts, seq)
 	}
 	current, removed := &metadataResultHook{}, &metadataResultHook{}
 	current.body, removed.body = "not called", "not called"
@@ -183,7 +184,7 @@ func TestCodexStreamResultPreservesOriginalForConsumers(t *testing.T) {
 			opts := cliproxyexecutor.Options{SourceFormat: translator.FormatOpenAIResponse, OriginalRequest: []byte(original)}
 			remaining := make(chan cliproxyexecutor.StreamChunk)
 			close(remaining)
-			result := m.wrapStreamResult(t.Context(), a, "codex", "model", "model", nil, nil, remaining, OAuthModelAliasResult{}, false, opts, 1)
+			result := m.wrapStreamResult(t.Context(), a, "codex", "model", "model", nil, time.Time{}, nil, remaining, OAuthModelAliasResult{}, false, opts, 1)
 			for range result.Chunks {
 			}
 			if h.body != original {
