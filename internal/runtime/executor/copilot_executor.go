@@ -191,6 +191,13 @@ func (e *CopilotExecutor) Refresh(ctx context.Context, auth *cliproxyauth.Auth) 
 	return sdkauth.RefreshCopilot(ctx, client, auth, githubToken)
 }
 
+// NOTE: The GitHub grant is only sent to the fixed user endpoint, never to an inference origin.
+func (e *CopilotExecutor) FetchCopilotUsage(ctx context.Context, auth *cliproxyauth.Auth) (map[string]copilot.MonthlyQuota, error) {
+	githubToken, _ := auth.Metadata["refresh_token"].(string)
+	client := helps.NewProxyAwareHTTPClient(ctx, e.cfg, auth, 0)
+	return copilot.FetchUsage(ctx, client, strings.TrimSpace(githubToken))
+}
+
 // HttpRequest only sends the inference credential to the account's trusted origin.
 func (e *CopilotExecutor) HttpRequest(ctx context.Context, auth *cliproxyauth.Auth, req *http.Request) (*http.Response, error) {
 	authorizedReq, errPrepare := e.prepareAuthorizedRequest(ctx, auth, req)

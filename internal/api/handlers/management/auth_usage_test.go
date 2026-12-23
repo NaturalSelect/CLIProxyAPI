@@ -9,8 +9,47 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/copilot"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
+
+func TestListAuthFileUsage_CopilotReturnsEntries(t *testing.T) {
+	t.Parallel()
+	gin.SetMode(gin.TestMode)
+
+	manager := coreauth.NewManager(nil, &coreauth.BalancedHashSelector{}, nil)
+	auth := &coreauth.Auth{ID: "auth-copilot-1", Provider: copilot.Provider, FileName: "copilot-1.json"}
+	auth.RateLimits = map[string]any{
+		copilot.PremiumInteractions: copilot.MonthlyQuota{Percent: 27, ResetAt: "2027-01-01T00:00:00Z"},
+		"completions":               copilot.MonthlyQuota{Percent: 0, ResetAt: "2027-01-01T00:00:00Z"},
+		"observed_at":               "2026-12-23T06:00:00Z",
+	}
+	if _, err := manager.Register(context.Background(), auth); err != nil {
+		t.Fatalf("register auth: %v", err)
+	}
+
+	usage := listAuthFileUsage(t, manager)
+	if len(usage) != 2 {
+		t.Fatalf("len(usage) = %d, want 2: %+v", len(usage), usage)
+	}
+
+	main := usage[0]
+	if main["id"] != auth.ID || main["name"] != "copilot-1.json" || main["type"] != "copilot" || main["group"] != "premium_interactions" {
+		t.Fatalf("main entry = %+v", main)
+	}
+	assertUsageWindowPercent(t, main, "usage_monthly", 27)
+	assertUsageWindowPercent(t, main, "usage_7d", -1)
+	assertUsageWindowPercent(t, main, "usage_5h", -1)
+	if main["usage_monthly"].(map[string]any)["reset_at"] != "2027-01-01T00:00:00Z" || main["observed_at"] != "2026-12-23T06:00:00Z" {
+		t.Fatalf("main timestamps = %+v", main)
+	}
+
+	completions := usage[1]
+	if completions["id"] != auth.ID || completions["name"] != "copilot-1.json (completions)" || completions["type"] != "copilot-completions" || completions["group"] != "completions" {
+		t.Fatalf("completions entry = %+v", completions)
+	}
+	assertUsageWindowPercent(t, completions, "usage_monthly", 0)
+}
 
 func TestListAuthFileUsage_ClaudeReturnsOneEntry(t *testing.T) {
 	t.Parallel()

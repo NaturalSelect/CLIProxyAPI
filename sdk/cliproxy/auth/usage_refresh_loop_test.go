@@ -231,6 +231,14 @@ func TestNeedsUsageProbeSkipsDisabledAuth(t *testing.T) {
 			want: false,
 		},
 		{
+			name: "copilot without GitHub grant",
+			auth: &Auth{Provider: "copilot", Metadata: map[string]any{"access_token": "inference"}},
+		},
+		{
+			name: "copilot API key",
+			auth: &Auth{Provider: "copilot", Attributes: map[string]string{AttributeAuthKind: AuthKindAPIKey}, Metadata: map[string]any{"refresh_token": "not-a-grant"}},
+		},
+		{
 			name: "enabled stale auth",
 			auth: &Auth{ID: "a3", Provider: "claude", Status: StatusActive},
 			want: true,

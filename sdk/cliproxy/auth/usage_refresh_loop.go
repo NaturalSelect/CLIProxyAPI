@@ -3,13 +3,14 @@ package auth
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/MoeForge/moego/json"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/copilot"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
@@ -31,24 +32,15 @@ const (
 	usageRefreshBetweenProbes = 5 * time.Second
 )
 
-// usageRefreshProviders lists the providers the prober will probe: claude has
-// rate-limit header tracking wired up in rate_limit_headers.go, codex has the
-// wham/usage endpoint wired up in codex_usage.go, and antigravity has a
-// dedicated quota endpoint wired up in antigravity_quota.go (neither reports
-// usage via a probe's response headers). Probing any other provider would send
-// a real API call for data the prober has no parser for.
+// NOTE: Only probe providers with a known quota endpoint or rate-limit header parser.
 var usageRefreshProviders = map[string]bool{
-	"claude":      true,
-	"codex":       true,
-	"antigravity": true,
+	"claude":         true,
+	"codex":          true,
+	"antigravity":    true,
+	copilot.Provider: true,
 }
 
-// StartUsageRefresh launches a background loop that periodically refreshes
-// the cached RateLimits snapshot (see rate_limit_headers.go) of Claude, Codex,
-// and Antigravity auths whose snapshot is missing or older than
-// usageRefreshStaleAfter, for auths that have not served real traffic
-// recently. Only one loop is kept alive; starting a new one cancels the
-// previous run.
+// NOTE: Starting a new refresh loop cancels the previous run.
 func (m *Manager) StartUsageRefresh(parent context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = usageRefreshCheckInterval
@@ -144,6 +136,9 @@ func needsUsageProbe(a *Auth, now time.Time) bool {
 	if hasUnauthorizedAuthFailure(a) {
 		return false
 	}
+	if a.Provider == copilot.Provider && (a.AuthKind() == AuthKindAPIKey || authMetadataString(a, "refresh_token") == "") {
+		return false
+	}
 	observedAt, ok := parseRateLimitObservedAt(a.RateLimits)
 	if !ok {
 		return true
@@ -200,6 +195,9 @@ func (m *Manager) probeUsage(ctx context.Context, authID string) {
 	case "codex":
 		m.probeCodexUsage(ctx, authID, a, exec)
 		return
+	case copilot.Provider:
+		m.probeCopilotUsage(ctx, a, exec)
+		return
 	}
 
 	req, opts, ok := buildUsageProbeRequest(a)
@@ -220,6 +218,36 @@ func (m *Manager) probeUsage(ctx context.Context, authID string) {
 		applyRateLimitHeaders(current, headers, time.Now())
 	}
 	m.mu.Unlock()
+}
+
+type copilotUsageFetcher interface {
+	FetchCopilotUsage(context.Context, *Auth) (map[string]copilot.MonthlyQuota, error)
+}
+
+func (m *Manager) probeCopilotUsage(ctx context.Context, a *Auth, exec ProviderExecutor) {
+	fetcher, ok := unwrapProviderExecutor(exec).(copilotUsageFetcher)
+	if !ok {
+		return
+	}
+	quotas, err := fetcher.FetchCopilotUsage(m.WithAuthTransport(ctx, a), a)
+	if err != nil {
+		log.Debugf("usage-refresh prober: copilot auth %s: usage request failed: %v", a.ID, err)
+		return
+	}
+	if len(quotas) == 0 {
+		return
+	}
+	observedAt := time.Now()
+	snapshot := make(map[string]any, len(quotas)+1)
+	for group, quota := range quotas {
+		snapshot[group] = quota
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	current := m.auths[a.ID]
+	if current != nil && current.RegistrationEpoch == a.RegistrationEpoch && current.CredentialVersion == a.CredentialVersion {
+		applyRateLimitSnapshot(current, snapshot, observedAt)
+	}
 }
 
 // probeCodexUsage fetches a fresh usage snapshot for a codex auth from the

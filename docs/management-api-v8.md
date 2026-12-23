@@ -184,6 +184,7 @@ retain the corresponding business operation's fields.
 | `/observability/usage/queue` | GET | Get queued usage events. |
 | `/credentials` | GET, POST, DELETE | List, upload, or delete credential files. |
 | `/credentials/models` | GET | Get credential models. |
+| `/credentials/usage` | GET | List cached usage snapshots by credential, with the same response as `/v0/management/auth-files/usage`. |
 | `/credentials/download` | GET | Download a credential file. |
 | `/credentials/status` | PATCH | Change credential status. |
 | `/credentials/fields` | PATCH | Change credential fields. |

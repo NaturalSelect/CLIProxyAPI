@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/copilot"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
@@ -74,9 +75,38 @@ func buildAuthUsageEntries(auth *coreauth.Auth) []gin.H {
 		return authUsageEntrySlice(auth, name, window7d, window5h)
 	case "antigravity":
 		return antigravityUsageEntries(auth, name)
+	case copilot.Provider:
+		return copilotUsageEntries(auth, name)
 	default:
 		return nil
 	}
+}
+
+func copilotUsageEntries(auth *coreauth.Auth, name string) []gin.H {
+	observedAt, _ := auth.RateLimits["observed_at"].(string)
+	var entries []gin.H
+	for group, value := range auth.RateLimits {
+		quota, ok := value.(copilot.MonthlyQuota)
+		if !ok {
+			continue
+		}
+		entry := gin.H{
+			"id":            auth.ID,
+			"name":          name,
+			"type":          copilot.Provider,
+			"group":         group,
+			"usage_monthly": quota,
+		}
+		if group != copilot.PremiumInteractions {
+			entry["name"] = fmt.Sprintf("%s (%s)", name, group)
+			entry["type"] = copilot.Provider + "-" + group
+		}
+		if observedAt != "" {
+			entry["observed_at"] = observedAt
+		}
+		entries = append(entries, entry)
+	}
+	return entries
 }
 
 // codexWeeklyWindowMinutes is the shortest window duration reported as the 7d window.

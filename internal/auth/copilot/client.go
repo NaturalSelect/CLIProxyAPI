@@ -21,6 +21,7 @@ const (
 	githubURL        = "https://github.com"
 	githubAPI        = "https://api.github.com"
 	TokenExchangeURL = githubAPI + "/copilot_internal/v2/token"
+	userURL          = githubAPI + "/copilot_internal/user"
 	clientID         = "Iv1.b507a08c87ecfe98"
 	defaultAPI       = "https://api.individual.githubcopilot.com"
 )

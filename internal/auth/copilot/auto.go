@@ -60,7 +60,7 @@ func FetchAutoMetadata(ctx context.Context, client *http.Client, base, token, gi
 		var user struct {
 			Plan string `json:"copilot_plan"`
 		}
-		if RequestJSON(ctx, client, githubAPI+"/copilot_internal/user", githubToken, nil, &user) == nil {
+		if RequestJSON(ctx, client, userURL, githubToken, nil, &user) == nil {
 			switch user.Plan {
 			case "individual":
 				meta.Auto.accountPlan = "pro"
