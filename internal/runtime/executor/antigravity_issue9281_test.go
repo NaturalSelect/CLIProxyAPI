@@ -320,7 +320,9 @@ func TestIssue9281_AntigravityExecuteStreamPreFirstChunkCancelDiagnostics(t *tes
 
 		reading := make(chan struct{})
 		reqCtx = context.WithValue(reqCtx, "cliproxy.roundtripper", roundTripperFunc(func(req *http.Request) (*http.Response, error) {
-			_, _ = io.ReadAll(req.Body)
+			if req.Body != nil {
+				_, _ = io.ReadAll(req.Body)
+			}
 			return &http.Response{
 				StatusCode: http.StatusOK,
 				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
@@ -394,7 +396,9 @@ func TestIssue9281_AntigravityExecuteStreamPreFirstChunkCancelDiagnostics(t *tes
 		readingAfterFirst := make(chan struct{})
 		firstFrame := []byte("data: " + `{"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"hello"}]}}]}}` + "\n\n")
 		reqCtx = context.WithValue(reqCtx, "cliproxy.roundtripper", roundTripperFunc(func(req *http.Request) (*http.Response, error) {
-			_, _ = io.ReadAll(req.Body)
+			if req.Body != nil {
+				_, _ = io.ReadAll(req.Body)
+			}
 			return &http.Response{
 				StatusCode: http.StatusOK,
 				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
@@ -451,7 +455,9 @@ func TestIssue9281_AntigravityExecuteStreamPreFirstChunkCancelDiagnostics(t *tes
 		})
 
 		reqCtx = context.WithValue(reqCtx, "cliproxy.roundtripper", roundTripperFunc(func(req *http.Request) (*http.Response, error) {
-			_, _ = io.ReadAll(req.Body)
+			if req.Body != nil {
+				_, _ = io.ReadAll(req.Body)
+			}
 			return &http.Response{
 				StatusCode: http.StatusServiceUnavailable,
 				Header:     http.Header{"Content-Type": []string{"application/json"}},
@@ -511,7 +517,9 @@ func TestIssue9281_AntigravityExecuteStreamPreFirstChunkCancelDiagnostics(t *tes
 		defer cancel()
 
 		reqCtx = context.WithValue(reqCtx, "cliproxy.roundtripper", roundTripperFunc(func(req *http.Request) (*http.Response, error) {
-			_, _ = io.ReadAll(req.Body)
+			if req.Body != nil {
+				_, _ = io.ReadAll(req.Body)
+			}
 			return &http.Response{
 				StatusCode: http.StatusOK,
 				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
@@ -560,7 +568,9 @@ func TestIssue9281_AntigravityExecuteStreamPreFirstChunkCancelDiagnostics(t *tes
 		defer cancel()
 
 		reqCtx = context.WithValue(reqCtx, "cliproxy.roundtripper", roundTripperFunc(func(req *http.Request) (*http.Response, error) {
-			_, _ = io.ReadAll(req.Body)
+			if req.Body != nil {
+				_, _ = io.ReadAll(req.Body)
+			}
 			if req.URL.String() == "https://oauth2.googleapis.com/token" {
 				cancel()
 				return nil, context.Canceled
