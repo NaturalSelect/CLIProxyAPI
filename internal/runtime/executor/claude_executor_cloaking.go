@@ -653,7 +653,7 @@ func resolveClaudeContinuityTags(
 		apiKey, _ := claudeCreds(auth)
 		sessionID = helps.ClaudeAgentSessionUUIDForRequestWithCredential(incomingHeaders, payload, payload, confirmedClaudeCode, auth, apiKey)
 		if datePinSessionID == "" {
-			datePinSessionID = helps.ClaudeDatePinSessionIDForRequest(incomingHeaders, payload, payload, confirmedClaudeCode)
+			datePinSessionID = helps.ClaudeDatePinSessionIDForRequestWithContext(ctx, incomingHeaders, payload, payload, confirmedClaudeCode)
 		}
 	}
 	if datePinSessionID == "" {
@@ -731,7 +731,7 @@ func resolveClaudeContinuityTagsDoc(
 		apiKey, _ := claudeCreds(auth)
 		sessionID = helps.ClaudeAgentSessionUUIDForRequestWithCredential(incomingHeaders, payload, payload, confirmedClaudeCode, auth, apiKey)
 		if datePinSessionID == "" {
-			datePinSessionID = helps.ClaudeDatePinSessionIDForRequest(incomingHeaders, payload, payload, confirmedClaudeCode)
+			datePinSessionID = helps.ClaudeDatePinSessionIDForRequestWithContext(ctx, incomingHeaders, payload, payload, confirmedClaudeCode)
 		}
 	}
 	if datePinSessionID == "" {
