@@ -97,6 +97,13 @@ func TestAntigravityDualClientGrantAndRefresh(t *testing.T) {
 			var seenScopes []string
 			client := &http.Client{
 				Transport: browserGrantTransport(func(r *http.Request) (*http.Response, error) {
+					if r.Body == nil {
+						return &http.Response{
+							StatusCode: http.StatusOK,
+							Header:     http.Header{"Content-Type": {"application/json"}},
+							Body:       io.NopCloser(strings.NewReader(`{}`)),
+						}, nil
+					}
 					body, _ := io.ReadAll(r.Body)
 					form, _ := url.ParseQuery(string(body))
 					seenScopes = append(seenScopes, form.Get("scope"))

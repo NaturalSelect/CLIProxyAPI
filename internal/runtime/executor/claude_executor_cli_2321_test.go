@@ -148,9 +148,8 @@ func TestClaudeIncludePerTurnControl_2321CatalogModels(t *testing.T) {
 		{model: "claude-opus-4-8", want: false},
 	} {
 		t.Run(tc.model, func(t *testing.T) {
-			body := []byte(`{"model":"` + tc.model + `"}`)
-			if got := claudeIncludePerTurnControl(body, nil); got != tc.want {
-				t.Fatalf("claudeIncludePerTurnControl(%s) = %v, want %v", tc.model, got, tc.want)
+			if got := claudeModelHasPerTurnEffort(tc.model); got != tc.want {
+				t.Fatalf("claudeModelHasPerTurnEffort(%s) = %v, want %v", tc.model, got, tc.want)
 			}
 		})
 	}
