@@ -177,12 +177,14 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 		contextManagementState.automaticallyInjected = injectClaudeCodeContextManagementDoc(doc)
 	}
 	diagnosticsEligible := isAnthropicUpstreamBase(baseURL) && fp.InjectDiagnostics && !isProbeOrHelper && !claudeCodeDetection.HelperProfile && (cloaked || (passthroughFirstParty && !doc.Get("diagnostics").Exists()))
+	placeSynthesizedDiagnosticsBeforeStream := false
 	if diagnosticsEligible {
 		if continuityCtx.Initialized {
 			diagnosticsState = injectClaudeDiagnosticsWithContinuityDoc(doc, *continuityCtx)
 		} else {
 			diagnosticsState = injectClaudeDiagnosticsDoc(doc, auth, claudeSessionID)
 		}
+		placeSynthesizedDiagnosticsBeforeStream = !cloaked && diagnosticsState.key != ""
 	}
 
 	ensureModelMaxTokensDoc(doc, baseModel)
@@ -301,6 +303,11 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 	}
 	extraBetas, _ = extractAndRemoveBetasDoc(doc)
 	bodyForUpstream := doc.Bytes()
+	if cloaked {
+		bodyForUpstream = helps.OrderClaudeTopLevelKeysBytes(bodyForUpstream)
+	} else if placeSynthesizedDiagnosticsBeforeStream {
+		bodyForUpstream = helps.MoveClaudeTopLevelKeyBeforeBytes(bodyForUpstream, "diagnostics", "stream")
+	}
 	body = bodyForUpstream
 	bodyForTranslation := bodyForUpstream
 	// Adaptive mode owns breakpoint placement on the final business body, before
