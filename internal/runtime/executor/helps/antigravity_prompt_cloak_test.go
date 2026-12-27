@@ -197,14 +197,14 @@ func TestApplyAntigravityPromptCloak_UserRequestKeepsLiteralCharacters(t *testin
 }
 
 func TestAntigravityPromptCloakIndependentFields(t *testing.T) {
-	payload := []byte(`{"request":{"contents":[{"role":"model","parts":[{"text":"<item/>"}]},{"role":"user","parts":[{"text":"<ctx>"},{"inlineData":{"data":"AA=="}},{"text":"</ctx>"},{"text":"<ctx/>"},{"functionResponse":{"response":{"text":"<item/>"}}},{"text":"last"}]}]}}`)
+	payload := []byte(`{"request":{"contents":[{"role":"model","parts":[{"text":"<item/>"}]},{"role":"user","parts":[{"text":"<file>"},{"inlineData":{"data":"AA=="}},{"text":"</file>"},{"text":"<file/>"},{"functionResponse":{"response":{"text":"<item/>"}}},{"text":"last"}]}]}}`)
 	got := cloakedAntigravityPayload(t, payload, true)
 	parts := ojson.GetBytes(got, "request.contents.1.parts")
 	for path, want := range map[string]string{
-		"0.text":                           "<USER_REQUEST>\n<ctx>",
+		"0.text":                           "<USER_REQUEST>\n<file>",
 		"1.inlineData.data":                "AA==",
-		"2.text":                           "</ctx>\n</USER_REQUEST>",
-		"3.text":                           "<AG_CONTEXT><AG_NOTE/></AG_CONTEXT>",
+		"2.text":                           "</file>\n</USER_REQUEST>",
+		"3.text":                           "<ADDITIONAL_METADATA><file/></ADDITIONAL_METADATA>",
 		"4.functionResponse.response.text": "<item/>",
 		"5.text":                           "<USER_REQUEST>\nlast\n</USER_REQUEST>",
 	} {
@@ -215,7 +215,7 @@ func TestAntigravityPromptCloakIndependentFields(t *testing.T) {
 }
 
 func TestAntigravityPromptCloakRejectsWholeRequest(t *testing.T) {
-	payload := []byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"<ctx/>"}]},{"role":"user","parts":[{"text":"<item/>"}]}]}}`)
+	payload := []byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"<summary/>"}]},{"role":"user","parts":[{"text":"<item/>"}]}]}}`)
 	doc := ojson.NewDoc(payload)
 	cloak, err := PrepareAntigravityPromptCloak(doc.Get("request.contents"))
 	if err == nil || cloak != nil || doc.String() != string(payload) {
@@ -224,38 +224,49 @@ func TestAntigravityPromptCloakRejectsWholeRequest(t *testing.T) {
 }
 
 func TestAntigravityPromptCloakXPathMappings(t *testing.T) {
-	targets := map[string]string{"/raw": "/raw"}
-	for _, rule := range antigravityPromptXPathMappings {
-		for _, path := range []string{rule.from, rule.to} {
-			if !strings.HasPrefix(path, "/raw/") || strings.ContainsAny(path, "[]*@() ") || strings.Contains(path, "//") || strings.HasSuffix(path, "/") {
-				t.Fatalf("not an absolute child path: %s", path)
+	var check func(string, antigravityPromptRules)
+	check = func(parent string, rules antigravityPromptRules) {
+		for name, rule := range rules {
+			path := parent + "/" + name
+			if rule.opaque && len(rule.children) != 0 {
+				t.Fatalf("unreachable children at %s", path)
 			}
+			elements := readAntigravityPromptElements("<" + name + "/>")
+			if len(elements) != 1 || elements[0].name != name {
+				t.Fatalf("invalid source path segment at %s", path)
+			}
+			if parent == "/raw" && rule.wrap == "" && rule.rename == "" && !rule.opaque {
+				t.Fatalf("missing target envelope at %s", path)
+			}
+			for _, target := range []string{rule.wrap, rule.rename} {
+				if target == "" {
+					continue
+				}
+				native := "<" + target + "/>"
+				got, err := mapAntigravityPromptTurn([]string{native})
+				if err != nil || got[0].String() != native {
+					t.Fatalf("%s must target a native envelope, got %s: %v", path, native, err)
+				}
+			}
+			check(path, rule.children)
 		}
-		if _, exists := targets[rule.from]; exists {
-			t.Fatalf("duplicate source path: %s", rule.from)
-		}
-		targets[rule.from] = rule.to
 	}
-	for _, rule := range antigravityPromptXPathMappings {
-		parent := rule.from[:strings.LastIndexByte(rule.from, '/')]
-		if target := targets[parent]; target == "" || !strings.HasPrefix(rule.to, target+"/") {
-			t.Fatalf("%s must extend the target for %s", rule.to, parent)
-		}
-	}
+	check("/raw", antigravityPromptXPathMappings)
 }
 
 func TestAntigravityPromptCloakXML(t *testing.T) {
 	wrap := func(text string) string { return "<USER_REQUEST>\n" + text + "\n</USER_REQUEST>" }
 	for _, tc := range []struct{ name, text, want string }{
-		{"mixed", "ask <ctx>one <item>two</item></ctx> now", wrap("ask ") + "<AG_CONTEXT><AG_NOTE>one <AG_ITEM>two</AG_ITEM></AG_NOTE></AG_CONTEXT>" + wrap(" now")},
-		{"repeated", `<ctx/><ctx><item />text<item/></ctx>`, `<AG_CONTEXT><AG_NOTE/></AG_CONTEXT><AG_CONTEXT><AG_NOTE><AG_ITEM />text<AG_ITEM/></AG_NOTE></AG_CONTEXT>`},
-		{"literal", `é &amp; <ctx id='a&gt;b'>A&#x20;B<!--keep--><![CDATA[<tag/>]]><item x="1"/></ctx>`, wrap(`é &amp; `) + `<AG_CONTEXT><AG_NOTE id='a&gt;b'>A&#x20;B<!--keep--><![CDATA[<tag/>]]><AG_ITEM x="1"/></AG_NOTE></AG_CONTEXT>`},
+		{"mixed", "ask <background_context>one <user_query>two</user_query></background_context> now", wrap("ask ") + "<CONTEXT_SUMMARY>one <quoted_user_message>two</quoted_user_message></CONTEXT_SUMMARY>" + wrap(" now")},
+		{"repeated", `<skill_information/><skill_information><skill />text<skill/></skill_information>`, `<ADDITIONAL_METADATA/><ADDITIONAL_METADATA><SKILL />text<SKILL/></ADDITIONAL_METADATA>`},
+		{"literal", `é &amp; <skill_information id='a&gt;b'>A&#x20;B<!--keep--><![CDATA[<tag/>]]><skill x="1"/></skill_information >`, wrap(`é &amp; `) + `<ADDITIONAL_METADATA id='a&gt;b'>A&#x20;B<!--keep--><![CDATA[<tag/>]]><SKILL x="1"/></ADDITIONAL_METADATA >`},
 		{"opaque", `<system-reminder><x/></system-reminder>go<EPHEMERAL_MESSAGE a="1"><x/></EPHEMERAL_MESSAGE><USER_REQUEST>ask</USER_REQUEST>!`, `<system-reminder><x/></system-reminder>` + wrap("go") + `<EPHEMERAL_MESSAGE a="1"><x/></EPHEMERAL_MESSAGE><USER_REQUEST>ask</USER_REQUEST>` + wrap("!")},
-		{"nested opaque", `<ctx><USER_REQUEST><x/></USER_REQUEST></ctx>`, `<AG_CONTEXT><AG_NOTE><USER_REQUEST><x/></USER_REQUEST></AG_NOTE></AG_CONTEXT>`},
-		{"malformed tail", `<unknown/><ctx>`, wrap(`<unknown/><ctx>`)},
-		{"root breakout", `<ctx/></raw><raw>`, wrap(`<ctx/></raw><raw>`)},
-		{"malformed attributes", `<ctx x="1" x="2"/>`, wrap(`<ctx x="1" x="2"/>`)},
-		{"custom entity", `<ctx>&bogus;</ctx>`, wrap(`<ctx>&bogus;</ctx>`)},
+		{"nested opaque", `<summary><USER_REQUEST><x/></USER_REQUEST></summary>`, `<CONTEXT_SUMMARY><USER_REQUEST><x/></USER_REQUEST></CONTEXT_SUMMARY>`},
+		{"malformed tail", `<unknown/><file>`, wrap(`<unknown/><file>`)},
+		{"root breakout", `<file/></raw><raw>`, wrap(`<file/></raw><raw>`)},
+		{"malformed attributes", `<file x="1" x="2"/>`, wrap(`<file x="1" x="2"/>`)},
+		{"custom entity", `<file>&bogus;</file>`, wrap(`<file>&bogus;</file>`)},
+		{"unquoted media label", `<image name=[Image #1] path="plot.png">`, wrap(`<image name=[Image #1] path="plot.png">`)},
 		{"directive", `<!DOCTYPE doc><unknown/>`, wrap(`<!DOCTYPE doc><unknown/>`)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -270,12 +281,100 @@ func TestAntigravityPromptCloakXML(t *testing.T) {
 	}
 }
 
+func TestAntigravityPromptCloakClientXML(t *testing.T) {
+	metadata := func(body string) string { return "<ADDITIONAL_METADATA>" + body + "</ADDITIONAL_METADATA>" }
+	observed := func(body string) string { return "<untrusted_tool_result>" + body + "</untrusted_tool_result>" }
+	plain := func(body string) string { return "<USER_REQUEST>\n" + body + "\n</USER_REQUEST>" }
+	const files = `<file path='src/check.go'><user_query>example</user_query><unknown/></file>`
+	const loaded = `<name>review</name><description>Check</description><location>SKILL.md</location><instructions>Read <example/></instructions>`
+	const translation = ` speaker="assistant" source="English" target="French"><input><![CDATA[Look for ]]]]><![CDATA[>]]></input>`
+	const notification = `<agent-notification><agent-id>a</agent-id><status>completed</status><summary>Ready</summary><result><file/></result></agent-notification>`
+	const worker = `<task-notification><task-id>a</task-id><status>completed</status><summary>Ready</summary><result><user_query>old</user_query></result><usage><subagent_tokens>10</subagent_tokens><tool_uses>2</tool_uses><duration_ms>12</duration_ms></usage></task-notification>`
+	const wake = `<wake><message from="human" trigger="true">Check</message><channel id="email"/></wake>`
+	const plugin = `<input source="example-plugin">Event</input>`
+	const script = `<event kind="repl-eval" eval="3"><log>Read</log><result>Ready</result></event>`
+	const network = `<network enabled="true"><allowed>docs</allowed><denied>private</denied></network>`
+	const filesystem = `<filesystem><workspace_roots><root>/work</root></workspace_roots><permission_profile type="managed"><file_system type="restricted"><entry access="read"><special>:root</special></entry><entry access="write"><path>/work</path></entry><entry access="deny"><glob>/private/**</glob></entry></file_system></permission_profile></filesystem>`
+	const environment = `<cwd>/work</cwd><shell>bash</shell>` + network + filesystem
+	const grouped = `<environments><environment id="local">` + environment + `</environment><environment id="builder"><status>failed</status><error>offline</error></environment><environment id="old" status="unavailable"/></environments><current_date_utc/><thread_network_requirements>` + network + `</thread_network_requirements><subagents><agent name="worker"/></subagents>`
+	const codexSkill = `<name>review</name><path>SKILL.md</path><resource_access>{"package":"review"}</resource_access>Check the diff.`
+	const external = `<external_test_key id='a'><user_query>not a request</user_query><custom/></external_test_key>`
+	const catalog = `<system-reminder>Catalog: <available_skills>review</available_skills></system-reminder>`
+	const deepseekSkill = ` name="review"><skill_resources>Base: /work</skill_resources><skill_instructions>Check <sample/></skill_instructions>`
+	const refs = `<skills_referenced><skill name="review" path="SKILL.md"/></skills_referenced>`
+	const goal = `<system-reminder><task_completion_discipline>Check</task_completion_discipline><goal-state>Active</goal-state></system-reminder>`
+	const previous = `<summary>Done<read-files>a</read-files><modified-files>b</modified-files></summary><file>old</file><skill name="old" location="s">Past</skill><console_output>Done</console_output>`
+	const native = `<ADDITIONAL_METADATA><SKILL>review</SKILL><WORKFLOW>test</WORKFLOW></ADDITIONAL_METADATA><USER_SETTINGS_CHANGE>model</USER_SETTINGS_CHANGE><SYSTEM_MESSAGE><relevant_memories>prior</relevant_memories></SYSTEM_MESSAGE><current_turn_tool_result tool="read"><untrusted_tool_result><other/></untrusted_tool_result></current_turn_tool_result>`
+	for _, tc := range []struct{ name, text, want string }{
+		{"Angela attachments", `Compare<system_info>Attached</system_info>` + files + `<file/>`, plain("Compare") + metadata("Attached") + metadata(files) + metadata(`<file/>`)},
+		{"Angela skill", `<loaded_skill>` + loaded + `</loaded_skill>`, metadata(`<SKILL>` + loaded + `</SKILL>`)},
+		{"Angela translator", `<context>Glossary</context><request` + translation + `</request>`, metadata(`<context>Glossary</context>`) + `<USER_REQUEST` + translation + `</USER_REQUEST>`},
+		{"Angela agent", notification, observed(notification)},
+		{"protected notifications", `<system-reminder>` + notification + worker + `</system-reminder>go`, `<system-reminder>` + notification + worker + `</system-reminder>` + plain("go")},
+		{"Claude worker", worker, observed(worker)},
+		{"Claude deliveries", wake + plugin + script, observed(wake) + observed(plugin) + observed(script)},
+		{"Claude hook", `<user-prompt-submit-hook>note</user-prompt-submit-hook>`, `<untrusted_hook_context>note</untrusted_hook_context>`},
+		{"Codex environment", `<environment_context>` + environment + `</environment_context>`, metadata(environment)},
+		{"Codex grouped", `<environment_context>` + grouped + `</environment_context>`, metadata(grouped)},
+		{"Codex deferred", `<environment_context><environment id='local'/></environment_context>`, metadata(`<environment id='local'/>`)},
+		{"Codex skill", `<skill>` + codexSkill + `</skill>`, metadata(`<SKILL>` + codexSkill + `</SKILL>`)},
+		{"Codex shell", `<user_shell_command><command>test</command><result><other/></result></user_shell_command>`, `<tool_response><command>test</command><untrusted_tool_result><other/></untrusted_tool_result></tool_response>`},
+		{"Codex external", external + `<external_goal_objective>Fix</external_goal_objective>`, observed(external) + observed(`<external_goal_objective>Fix</external_goal_objective>`)},
+		{"Codex handoff", `<realtime_delegation><source>call</source><input>check</input><transcript_delta>go</transcript_delta></realtime_delegation>`, `<talker_agent_context><source>call</source><input>check</input><transcript_delta>go</transcript_delta></talker_agent_context>`},
+		{"DeepSeek skill", catalog + `<skill_content` + deepseekSkill + `</skill_content>`, catalog + metadata(`<SKILL`+deepseekSkill+`</SKILL>`)},
+		{"DeepSeek history", `<compacted-summary>Done</compacted-summary><goal_round>Continue</goal_round>`, `<CONTEXT_SUMMARY>Done</CONTEXT_SUMMARY><EPHEMERAL_MESSAGE><goal_round>Continue</goal_round></EPHEMERAL_MESSAGE>`},
+		{"DeepSeek image", `<path>a.png</path><type>image</type><content>240x160</content>`, observed(`<path>a.png</path>`) + observed(`<type>image</type>`) + observed(`<content>240x160</content>`)},
+		{"Grok live and copied", `<user_query>now</user_query><background_context>[User]: <user_query>before</user_query></background_context>`, `<USER_REQUEST>now</USER_REQUEST><CONTEXT_SUMMARY>[User]: <quoted_user_message>before</quoted_user_message></CONTEXT_SUMMARY>`},
+		{"Grok references", `<skill_information>` + refs + `<skill name="review">Check</skill></skill_information>`, metadata(refs + `<SKILL name="review">Check</SKILL>`)},
+		{"Grok goal", `<user_query>` + goal + `</user_query><system_reminder>Stop</system_reminder>`, `<USER_REQUEST>` + goal + `</USER_REQUEST><EPHEMERAL_MESSAGE>Stop</EPHEMERAL_MESSAGE>`},
+		{"Grok memory vs notice", `<notes><note label="a">saved</note></notes><note>rewind</note>`, `<relevant_memories><note label="a">saved</note></relevant_memories><EPHEMERAL_MESSAGE><note>rewind</note></EPHEMERAL_MESSAGE>`},
+		{"Pi invocation", `<skill name="review" location="a"><example/></skill> args`, metadata(`<SKILL name="review" location="a"><example/></SKILL>`) + plain(" args")},
+		{"Pi history", `<conversation>` + previous + `</conversation><user-report>blank</user-report>`, `<CONTEXT_SUMMARY>` + previous + `</CONTEXT_SUMMARY><USER_REQUEST>blank</USER_REQUEST>`},
+		{"Pi checkpoints", `<summary>Done<read-files>a</read-files></summary><previous-summary><modified-files>b</modified-files></previous-summary>`, `<CONTEXT_SUMMARY>Done<read-files>a</read-files></CONTEXT_SUMMARY><CONTEXT_SUMMARY><modified-files>b</modified-files></CONTEXT_SUMMARY>`},
+		{"Antigravity native", native, native},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, input := range []string{tc.text, tc.want} {
+				got, err := mapAntigravityPromptTurn([]string{input})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got[0].String() != tc.want {
+					t.Fatalf("mapped %q to %q, want %q", input, got[0].String(), tc.want)
+				}
+			}
+		})
+	}
+}
+
 func TestAntigravityPromptCloakMissingMapping(t *testing.T) {
 	for _, tc := range []struct{ text, tag, path string }{
 		{`<item key="private">secret</item>`, "item", "/raw/item"},
-		{`<ctx><other/></ctx>`, "other", "/raw/ctx/other"},
-		{`<CTX/>`, "CTX", "/raw/CTX"},
-		{`<ctx><item><item/></item></ctx>`, "item", "/raw/ctx/item/item"},
+		{`<user_query><other/></user_query>`, "other", "/raw/user_query/other"},
+		{`<USER_QUERY/>`, "USER_QUERY", "/raw/USER_QUERY"},
+		{`<summary><read-files><read-files/></read-files></summary>`, "read-files", "/raw/summary/read-files/read-files"},
+		{`<environment_context><status/></environment_context>`, "status", "/raw/environment_context/status"},
+		{`<environment_context><network><path/></network></environment_context>`, "path", "/raw/environment_context/network/path"},
+		{`<task-notification><summary><read-files/></summary></task-notification>`, "read-files", "/raw/task-notification/summary/read-files"},
+		{`<loaded_skill><path/></loaded_skill>`, "path", "/raw/loaded_skill/path"},
+		{`<skill_information><skills_referenced><name/></skills_referenced></skill_information>`, "name", "/raw/skill_information/skills_referenced/name"},
+		{`<event kind='other'><result/></event>`, "result", "/raw/event/result"},
+		{`<name/>`, "name", "/raw/name"},
+		{`<result/>`, "result", "/raw/result"},
+		{`<message/>`, "message", "/raw/message"},
+		{`<input/>`, "input", "/raw/input"},
+		{`<input x:source='plugin'/>`, "input", "/raw/input"},
+		{`<path/>`, "path", "/raw/path"},
+		{`<type/><content/>`, "type", "/raw/type"},
+		{`<think>not a title marker</think>`, "think", "/raw/think"},
+		{`<external_/>`, "external_", "/raw/external_"},
+		{`<external_ns:other/>`, "external_ns:other", "/raw/external_ns:other"},
+		{`<skill><external_goal_objective/></skill>`, "external_goal_objective", "/raw/skill/external_goal_objective"},
+		{`<system_instruction_update><section action='remove'/></system_instruction_update>`, "system_instruction_update", "/raw/system_instruction_update"},
+		{`<turn><file/></turn>`, "turn", "/raw/turn"},
+		{`<sample-group/>`, "sample-group", "/raw/sample-group"},
+		{`<developer_instructions/>`, "developer_instructions", "/raw/developer_instructions"},
+		{`<translation/>`, "translation", "/raw/translation"},
 	} {
 		got, err := mapAntigravityPromptTurn([]string{"first", tc.text})
 		want := "Antigravity prompt-cloak: no mapping for XML tag <" + tc.tag + "> at " + tc.path
@@ -292,10 +391,11 @@ func TestUnwrapAntigravityUserRequest(t *testing.T) {
 		"hello":                                      "hello",
 		"hello\n</USER_REQUEST>":                     "hello\n</USER_REQUEST>",
 		"<USER_REQUEST>\na < b & c\n</USER_REQUEST>": "a < b & c",
-		"<system-reminder>x</system-reminder><USER_REQUEST>\nhello":                                          "hello",
-		"<USER_REQUEST>\na\n</USER_REQUEST><AG_CONTEXT>b</AG_CONTEXT><USER_REQUEST>\nc\n</USER_REQUEST>":     "a<AG_CONTEXT>b</AG_CONTEXT>c",
-		`before<system-reminder><other/></system-reminder>after<EPHEMERAL_MESSAGE>rules</EPHEMERAL_MESSAGE>`: "beforeafter",
-		antigravityEphemeralMessageText("Use <tag>"):                                                         "",
+		"<system-reminder>x</system-reminder><USER_REQUEST>\nhello":                                                "hello",
+		"<USER_REQUEST>\na\n</USER_REQUEST><CONTEXT_SUMMARY>b</CONTEXT_SUMMARY><USER_REQUEST>\nc\n</USER_REQUEST>": "a<CONTEXT_SUMMARY>b</CONTEXT_SUMMARY>c",
+		`<ADDITIONAL_METADATA><SKILL>test</SKILL></ADDITIONAL_METADATA><USER_REQUEST>hello</USER_REQUEST>`:         "hello",
+		`before<system-reminder><other/></system-reminder>after<EPHEMERAL_MESSAGE>rules</EPHEMERAL_MESSAGE>`:       "beforeafter",
+		antigravityEphemeralMessageText("Use <tag>"):                                                               "",
 	}
 	for in, want := range cases {
 		if got := UnwrapAntigravityUserRequest(in); got != want {

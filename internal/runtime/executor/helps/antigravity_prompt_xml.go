@@ -7,15 +7,10 @@ import (
 	"strings"
 )
 
-// TODO: Replace the placeholder paths with the provider's tag mappings.
-var antigravityPromptXPathMappings = []struct{ from, to string }{
-	{from: "/raw/ctx", to: "/raw/AG_CONTEXT/AG_NOTE"},
-	{from: "/raw/ctx/item", to: "/raw/AG_CONTEXT/AG_NOTE/AG_ITEM"},
-}
-
 type antigravityPromptElement struct {
 	name                            string
 	start, openEnd, closeStart, end int
+	attrs                           []xml.Attr
 	children                        []*antigravityPromptElement
 }
 
@@ -52,7 +47,7 @@ func readAntigravityPromptElements(text string) []*antigravityPromptElement {
 			// NOTE: Token resolves namespace aliases. Match the literal qualified name, never a namespace URI.
 			name := text[start+1 : end]
 			name = name[:strings.IndexAny(name, " \t\r\n/>")]
-			element := &antigravityPromptElement{name: name, start: start, openEnd: end}
+			element := &antigravityPromptElement{name: name, attrs: tok.Attr, start: start, openEnd: end}
 			parent := stack[len(stack)-1]
 			parent.children = append(parent.children, element)
 			stack = append(stack, element)
@@ -100,10 +95,11 @@ func mapAntigravityPromptTurn(fields []string) ([]strings.Builder, error) {
 			out[i].WriteString(run)
 		}
 		pos := 0
-		for _, element := range readAntigravityPromptElements(text) {
+		elements := readAntigravityPromptElements(text)
+		for j, element := range elements {
 			writePlain(text[pos:element.start])
 			closeRequest()
-			if err := element.writeMapped(&out[i], text, "/raw", "/raw"); err != nil {
+			if err := antigravityPromptXPathMappings.writeMapped(&out[i], text, "/raw", elements, j); err != nil {
 				return nil, err
 			}
 			pos = element.end
@@ -114,47 +110,87 @@ func mapAntigravityPromptTurn(fields []string) ([]strings.Builder, error) {
 	return out, nil
 }
 
-func (element *antigravityPromptElement) writeMapped(out *strings.Builder, text, parentFrom, parentTo string) error {
-	switch element.name {
-	case "system-reminder", "EPHEMERAL_MESSAGE", "USER_REQUEST":
-		out.WriteString(text[element.start:element.end])
-		return nil
-	}
-	from := parentFrom + "/" + element.name
-	var to string
-	for _, mapping := range antigravityPromptXPathMappings {
-		if mapping.from == from {
-			to = mapping.to
-			break
+func (element *antigravityPromptElement) attribute(name string) string {
+	for _, attr := range element.attrs {
+		if attr.Name == (xml.Name{Local: name}) {
+			return attr.Value
 		}
 	}
-	if to == "" {
-		return fmt.Errorf("Antigravity prompt-cloak: no mapping for XML tag <%s> at %s", element.name, from)
-	}
+	return ""
+}
 
-	// NOTE: Ancestor target segments are already open. Only the innermost tag inherits the source attributes.
-	names := strings.Split(strings.TrimPrefix(to, parentTo+"/"), "/")
-	wrappers, name := names[:len(names)-1], names[len(names)-1]
-	for _, wrapper := range wrappers {
-		out.WriteString("<" + wrapper + ">")
+func (rules antigravityPromptRules) match(text, parent string, elements []*antigravityPromptElement, i int) (antigravityPromptRule, bool) {
+	element := elements[i]
+	switch element.name {
+	case "system-reminder", "EPHEMERAL_MESSAGE", "USER_REQUEST":
+		return antigravityPromptRule{opaque: true}, true
 	}
-	out.WriteString("<" + name)
-	out.WriteString(text[element.start+1+len(element.name) : element.openEnd])
-	if element.closeStart != element.end {
-		pos := element.openEnd
-		for _, child := range element.children {
+	rule, ok := rules[element.name]
+	if parent != "/raw" {
+		return rule, ok
+	}
+	if !ok {
+		key, external := strings.CutPrefix(element.name, "external_")
+		if external && key != "" && !strings.Contains(key, ":") {
+			return antigravityPromptRule{wrap: "untrusted_tool_result", opaque: true}, true
+		}
+		return rule, false
+	}
+	switch element.name {
+	case "input", "channel":
+		ok = element.attribute("source") != ""
+	case "event":
+		if element.attribute("kind") != "repl-eval" {
+			rule.children = nil
+		}
+	case "skill":
+		// NOTE: Pi embeds a Markdown body, whereas Codex has structured fields before its instructions.
+		if element.attribute("name") != "" && element.attribute("location") != "" {
+			rule.opaque = true
+		}
+	case "think":
+		ok = strings.TrimSpace(text[element.openEnd:element.closeStart]) == ""
+	case "path", "type", "content":
+		// NOTE: Only the contiguous DeepSeek read-result triple identifies these generic names.
+		start := i - map[string]int{"path": 0, "type": 1, "content": 2}[element.name]
+		ok = start >= 0 && start+2 < len(elements) && elements[start].name == "path" &&
+			elements[start+1].name == "type" && elements[start+2].name == "content"
+	}
+	return rule, ok
+}
+
+func (rules antigravityPromptRules) writeMapped(out *strings.Builder, text, parent string, siblings []*antigravityPromptElement, index int) error {
+	element := siblings[index]
+	rule, ok := rules.match(text, parent, siblings, index)
+	if !ok {
+		return fmt.Errorf("Antigravity prompt-cloak: no mapping for XML tag <%s> at %s/%s", element.name, parent, element.name)
+	}
+	if rule.wrap != "" {
+		out.WriteString("<" + rule.wrap + ">")
+	}
+	pos := element.start
+	if rule.rename != "" {
+		out.WriteString("<" + rule.rename)
+		pos += 1 + len(element.name)
+	}
+	if !rule.opaque && len(element.children) > 0 {
+		path := parent + "/" + element.name
+		for i, child := range element.children {
 			out.WriteString(text[pos:child.start])
-			if err := child.writeMapped(out, text, from, to); err != nil {
+			if err := rule.children.writeMapped(out, text, path, element.children, i); err != nil {
 				return err
 			}
 			pos = child.end
 		}
-		out.WriteString(text[pos:element.closeStart])
-		out.WriteString("</" + name)
-		out.WriteString(text[element.closeStart+2+len(element.name) : element.end])
 	}
-	for i := len(wrappers) - 1; i >= 0; i-- {
-		out.WriteString("</" + wrappers[i] + ">")
+	if rule.rename != "" && element.closeStart != element.end {
+		out.WriteString(text[pos:element.closeStart])
+		out.WriteString("</" + rule.rename)
+		pos = element.closeStart + 2 + len(element.name)
+	}
+	out.WriteString(text[pos:element.end])
+	if rule.wrap != "" {
+		out.WriteString("</" + rule.wrap + ">")
 	}
 	return nil
 }

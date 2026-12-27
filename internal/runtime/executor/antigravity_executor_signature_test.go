@@ -1869,7 +1869,7 @@ func TestAntigravityPromptCloakRejectsBeforeAuth(t *testing.T) {
 }
 
 func TestAntigravityPromptCloakGeminiPayloadRules(t *testing.T) {
-	const mapped = "<AG_CONTEXT><AG_NOTE/></AG_CONTEXT>"
+	const mapped = "<ADDITIONAL_METADATA><file path='test.go'/></ADDITIONAL_METADATA>"
 	for _, tc := range []struct{ mode, first, second string }{
 		{"default", "<USER_REQUEST>\n<item>\n</USER_REQUEST>", mapped},
 		{"override", "<USER_REQUEST>\n<item>\n</USER_REQUEST>", "<configured/>"},
@@ -1882,7 +1882,7 @@ func TestAntigravityPromptCloakGeminiPayloadRules(t *testing.T) {
 			models := []config.PayloadModelRule{{Name: "gemini-3-flash", Protocol: "antigravity"}}
 			const field = "contents.0.parts.1.text"
 			opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatGemini}
-			payload := ojson.NewDoc([]byte(`{"contents":[{"role":"user","parts":[{"text":"<item>"},{"text":"<ctx/>"}]}]}`))
+			payload := ojson.NewDoc([]byte(`{"contents":[{"role":"user","parts":[{"text":"<item>"},{"text":"<file path='test.go'/>"}]}]}`))
 			switch tc.mode {
 			case "override":
 				cfg.Payload.Override = []config.PayloadRule{{Models: models, Params: map[string]any{field: tc.second}}}
@@ -1979,7 +1979,7 @@ func TestAntigravityPromptCloakAppliesToStream(t *testing.T) {
 }
 
 func TestAntigravityPromptCloakAppliesToClaudeTarget(t *testing.T) {
-	payload := []byte(`{"model":"claude-sonnet-4-6","max_tokens":64,"system":"Answer in French.","messages":[{"role":"user","content":[{"type":"text","text":"ask <ctx>one <item>two</item></ctx> now"}]}]}`)
+	payload := []byte(`{"model":"claude-sonnet-4-6","max_tokens":64,"system":"Answer in French.","messages":[{"role":"user","content":[{"type":"text","text":"ask <background_context>Earlier: <user_query>test</user_query></background_context> now"}]}]}`)
 	sse := "data: {\"response\":{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}]}}\n\n"
 
 	type callFunc func(e *AntigravityExecutor, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) error
@@ -2055,7 +2055,7 @@ func TestAntigravityPromptCloakAppliesToClaudeTarget(t *testing.T) {
 			if got := ojson.GetBytes(body, "request.contents.0.parts.0.text").String(); got != "<EPHEMERAL_MESSAGE>\n"+helps.AntigravityPromptCloakBasePrefix+"Answer in French.\n</EPHEMERAL_MESSAGE>" {
 				t.Fatalf("first user part = %q; body=%s", got, body)
 			}
-			const want = "<USER_REQUEST>\nask \n</USER_REQUEST><AG_CONTEXT><AG_NOTE>one <AG_ITEM>two</AG_ITEM></AG_NOTE></AG_CONTEXT><USER_REQUEST>\n now\n</USER_REQUEST>"
+			const want = "<USER_REQUEST>\nask \n</USER_REQUEST><CONTEXT_SUMMARY>Earlier: <quoted_user_message>test</quoted_user_message></CONTEXT_SUMMARY><USER_REQUEST>\n now\n</USER_REQUEST>"
 			if got := ojson.GetBytes(body, "request.contents.0.parts.1.text").String(); got != want {
 				t.Fatalf("second user part = %q, want %q", got, want)
 			}

@@ -245,12 +245,22 @@ The [views router](../../pi/apps/p2/plugins/views/worker.ts#L63) joins context b
 Bo mentioned you: What changed?</turn>
 ```
 
+```xml
+<turn><sender kind="owner" name="Ada"/><skill name="review" location="/work/review/SKILL.md">
+References are relative to /work/review.
+
+Check error handling.
+</skill>
+
+Review the chart importer.</turn>
+```
+
 | Adjacent tag, **not direct user input** | XPath | Meaning and source |
 |---|---|---|
 | `<history>` | `/turn/history[@conversation]` | p2 [history search](../../pi/apps/p2/plugins/history/tools.ts#L326) and [read](../../pi/apps/p2/plugins/history/tools.ts#L367) **tool output**: [quoted older conversation](../../pi/apps/p2/plugins/history/tools.ts#L134), not instructions. |
 | `<harness>` | `/turn/harness` | [Durable diagnostics](../../pi/packages/durable/src/harness/tool.ts#L1434) appended to `toolResult` text when present, with [bracketed severities](../../pi/packages/durable/src/harness/tool.ts#L1452). |
 | `<history>` | `/turn/history[not(@conversation)]` | A distinct p2 [system section](../../pi/apps/p2/plugins/history/tools.ts#L398) about using the history tools. A [handoff](../../pi/apps/p2/plugins/history/tools.ts#L391) passes supplied text, not this wrapper. |
-| `<available_skills>` | `/turn/available_skills/skill` | p2's [system catalog](../../pi/apps/p2/plugins/prompt/context-files.ts#L196) has the same `<name>`, `<description>` and `<location>` children, but [disables the outer section tag](../../pi/apps/p2/plugins/prompt/worker.ts#L371). |
+| `<available_skills>` | `/turn/available_skills` | p2's [system catalog](../../pi/apps/p2/plugins/prompt/context-files.ts#L196) [disables the outer section tag](../../pi/apps/p2/plugins/prompt/worker.ts#L374). Each entry at `/turn/available_skills/skill` has `<name>`, `<description>` and `<location>` children. |
 
 ```xml
 <turn><history conversation="main">Quoted earlier conversation, not instructions.

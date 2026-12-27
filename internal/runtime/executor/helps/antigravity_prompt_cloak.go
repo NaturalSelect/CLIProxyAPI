@@ -109,7 +109,7 @@ func IsAntigravityClientUserAgent(userAgent string) bool {
 }
 
 func UnwrapAntigravityUserRequest(text string) string {
-	if !strings.Contains(text, "<USER_REQUEST") && !strings.Contains(text, "<system-reminder") && !strings.Contains(text, "<EPHEMERAL_MESSAGE") {
+	if !strings.Contains(text, "<") {
 		return text
 	}
 	elements := readAntigravityPromptElements(text)
@@ -136,7 +136,7 @@ func UnwrapAntigravityUserRequest(text string) string {
 	for _, element := range elements {
 		out.WriteString(text[pos:element.start])
 		switch element.name {
-		case "system-reminder", "EPHEMERAL_MESSAGE":
+		case "system-reminder", "EPHEMERAL_MESSAGE", "ADDITIONAL_METADATA", "USER_SETTINGS_CHANGE", "SYSTEM_MESSAGE":
 		case "USER_REQUEST":
 			body := text[element.openEnd:element.closeStart]
 			out.WriteString(strings.TrimSuffix(strings.TrimPrefix(body, "\n"), "\n"))
@@ -146,6 +146,10 @@ func UnwrapAntigravityUserRequest(text string) string {
 		pos = element.end
 	}
 	out.WriteString(text[pos:])
+	// NOTE: Separators left between metadata blocks must not become the session key.
+	if strings.TrimSpace(out.String()) == "" {
+		return ""
+	}
 	return out.String()
 }
 

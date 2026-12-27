@@ -215,6 +215,20 @@ func TestAntigravityBuildRequestUsesDerivedSessionIDAndPreservesExplicit(t *test
 	}
 }
 
+func TestGenerateStableSessionIDSkipsMappedMetadata(t *testing.T) {
+	t.Parallel()
+
+	plain := generateStableSessionID([]byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`))
+	for _, payload := range []string{
+		`{"request":{"contents":[{"role":"user","parts":[{"text":"<ADDITIONAL_METADATA><cwd>/tmp</cwd></ADDITIONAL_METADATA>\n<ADDITIONAL_METADATA><file/></ADDITIONAL_METADATA>"},{"text":"<USER_REQUEST>hello</USER_REQUEST>"}]}]}}`,
+		`{"request":{"contents":[{"role":"user","parts":[{"text":"<SYSTEM_MESSAGE>ready</SYSTEM_MESSAGE><USER_REQUEST>hello</USER_REQUEST><USER_SETTINGS_CHANGE>new model</USER_SETTINGS_CHANGE>"}]}]}}`,
+	} {
+		if got := generateStableSessionID([]byte(payload)); got != plain {
+			t.Fatalf("session with metadata = %q, want %q", got, plain)
+		}
+	}
+}
+
 func TestGenerateStableSessionIDSkipsSystemReminderParts(t *testing.T) {
 	t.Parallel()
 

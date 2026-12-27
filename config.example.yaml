@@ -1427,8 +1427,11 @@ oauth:
                                     # Each user text field is parsed separately. Plain text is wrapped in <USER_REQUEST>
                                     # alongside mapped XML. Existing <system-reminder>, <EPHEMERAL_MESSAGE> and <USER_REQUEST>
                                     # blocks stay intact. Malformed XML is treated as plain text for that field.
-                                    # The built-in placeholder mappings cover only /raw/ctx and /raw/ctx/item. Other valid
-                                    # XML elements, including HTML examples, return HTTP 400. Paths are case-sensitive.
+                                    # Case-sensitive paths map Angela, Claude Code, Codex, DeepSeek Harness, Grok Build and Pi
+                                    # requests, metadata, skills, history and results to Antigravity blocks. For example,
+                                    # <user_query> is a request at the top level but quoted history inside <background_context>.
+                                    # Files and other opaque data keep their markup. Unmapped elements in well-formed XML
+                                    # outside those blocks return HTTP 400 before authentication.
                                     # User-Agents starting with "antigravity" skip user text mapping and wrapping.
       # sensitive-words:              # optional: words to obfuscate with combining grapheme joiners (U+034F) in system instructions
       #   - "API"
