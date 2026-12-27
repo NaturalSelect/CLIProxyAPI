@@ -79,7 +79,7 @@ func (e *AntigravityExecutor) ExecuteStream(ctx context.Context, auth *cliproxya
 
 	finalize := helps.NewPayloadFinalizerWithSourceModels(e.cfg, e.Identifier(), selection.ID, "antigravity", "request", prepared.originalTranslated, req, opts, baseModel)
 	ctx = helps.WithPayloadFinalizer(ctx, finalize)
-	doc = e.cloakSystemInstructionDoc(doc, opts.Headers)
+	e.cloakSystemInstructionDoc(doc, prepared.promptCloak)
 	scrubAntigravityThoughtSignaturesDoc(ctx, doc, auth, selection.ID, opts, req)
 	sanitizeAntigravityGeminiRequestSignaturesDocContext(ctx, selection.ID, doc)
 

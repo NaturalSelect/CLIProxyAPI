@@ -24,7 +24,41 @@ const (
 	antigravityUserRequestClose = "\n</USER_REQUEST>"
 )
 
-func ApplyAntigravityPromptCloak(doc *ojson.Doc, wrapUserRequests bool) {
+type AntigravityPromptCloak struct {
+	edits []antigravityPromptEdit
+}
+
+type antigravityPromptEdit struct{ path, text string }
+
+// NOTE: Validate the entire translated request before authentication without changing the payload rule source.
+func PrepareAntigravityPromptCloak(contents ojson.Result) (*AntigravityPromptCloak, error) {
+	cloak := &AntigravityPromptCloak{}
+	for idx, turn := range contents.Array() {
+		if turn.Get("role").String() != "user" {
+			continue
+		}
+		parts := turn.Get("parts").Array()
+		fields := make([]string, len(parts))
+		for i, part := range parts {
+			if text := part.Get("text"); text.Type == ojson.String {
+				fields[i] = text.String()
+			}
+		}
+		mapped, err := mapAntigravityPromptTurn(fields)
+		if err != nil {
+			return nil, err
+		}
+		for i := range mapped {
+			if text := mapped[i].String(); text != fields[i] {
+				path := "request.contents." + strconv.Itoa(idx) + ".parts." + strconv.Itoa(i) + ".text"
+				cloak.edits = append(cloak.edits, antigravityPromptEdit{path, text})
+			}
+		}
+	}
+	return cloak, nil
+}
+
+func (cloak *AntigravityPromptCloak) Apply(doc *ojson.Doc) {
 	var texts, extraParts []string
 	for _, path := range []string{"request.systemInstruction", "request.system_instruction"} {
 		instruction := doc.Get(path)
@@ -52,8 +86,8 @@ func ApplyAntigravityPromptCloak(doc *ojson.Doc, wrapUserRequests bool) {
 		}
 	}
 
-	if wrapUserRequests {
-		wrapAntigravityUserRequests(doc)
+	for _, edit := range cloak.edits {
+		setAntigravityRaw(doc, edit.path, marshalAntigravityString(edit.text))
 	}
 
 	if len(movable) > 0 {
@@ -75,69 +109,44 @@ func IsAntigravityClientUserAgent(userAgent string) bool {
 }
 
 func UnwrapAntigravityUserRequest(text string) string {
-	rest, ok := strings.CutPrefix(text, antigravityUserRequestOpen)
-	if !ok {
+	if !strings.Contains(text, "<USER_REQUEST") && !strings.Contains(text, "<system-reminder") && !strings.Contains(text, "<EPHEMERAL_MESSAGE") {
 		return text
 	}
-	return strings.TrimSuffix(rest, antigravityUserRequestClose)
-}
-
-// NOTE: One envelope per user turn spans its first to last real text part, so images and files stay inside it.
-func wrapAntigravityUserRequests(doc *ojson.Doc) {
-	contents := doc.Get("request.contents")
-	if !contents.IsArray() {
-		return
-	}
-
-	type textEdit struct{ path, text string }
-	var edits []textEdit
-	for idx, turn := range contents.Array() {
-		parts := turn.Get("parts")
-		if turn.Get("role").String() != "user" || !parts.IsArray() {
-			continue
+	elements := readAntigravityPromptElements(text)
+	if len(elements) == 0 && strings.Contains(text, antigravityUserRequestOpen) && !strings.HasSuffix(text, antigravityUserRequestClose) {
+		// NOTE: A multipart envelope may close in a later field.
+		if partial := readAntigravityPromptElements(text + antigravityUserRequestClose); len(partial) > 0 {
+			text += antigravityUserRequestClose
+			elements = partial
 		}
-		items := parts.Array()
-		first, last := -1, -1
-		for partIdx, item := range items {
-			if !isAntigravityUserRequestText(item.Get("text")) {
-				continue
-			}
-			if first < 0 {
-				first = partIdx
-			}
-			last = partIdx
+	}
+	if len(elements) == 0 {
+		// NOTE: Injected instructions and plain-text fallbacks may contain unescaped markup.
+		if strings.HasPrefix(text, "<EPHEMERAL_MESSAGE>") && strings.HasSuffix(text, "</EPHEMERAL_MESSAGE>") ||
+			strings.HasPrefix(text, "<system-reminder>") && strings.HasSuffix(text, "</system-reminder>") {
+			return ""
 		}
-		if first < 0 {
-			continue
+		if rest, ok := strings.CutPrefix(text, antigravityUserRequestOpen); ok {
+			return strings.TrimSuffix(rest, antigravityUserRequestClose)
 		}
-
-		base := "request.contents." + strconv.Itoa(idx) + ".parts."
-		firstText := items[first].Get("text").String()
-		if first == last {
-			edits = append(edits, textEdit{base + strconv.Itoa(first) + ".text", antigravityUserRequestOpen + firstText + antigravityUserRequestClose})
-			continue
+		return text
+	}
+	var out strings.Builder
+	pos := 0
+	for _, element := range elements {
+		out.WriteString(text[pos:element.start])
+		switch element.name {
+		case "system-reminder", "EPHEMERAL_MESSAGE":
+		case "USER_REQUEST":
+			body := text[element.openEnd:element.closeStart]
+			out.WriteString(strings.TrimSuffix(strings.TrimPrefix(body, "\n"), "\n"))
+		default:
+			out.WriteString(text[element.start:element.end])
 		}
-		edits = append(edits,
-			textEdit{base + strconv.Itoa(first) + ".text", antigravityUserRequestOpen + firstText},
-			textEdit{base + strconv.Itoa(last) + ".text", items[last].Get("text").String() + antigravityUserRequestClose},
-		)
+		pos = element.end
 	}
-	for _, edit := range edits {
-		setAntigravityRaw(doc, edit.path, marshalAntigravityString(edit.text))
-	}
-}
-
-func isAntigravityUserRequestText(text ojson.Result) bool {
-	if text.Type != ojson.String {
-		return false
-	}
-	value := text.String()
-	if strings.TrimSpace(value) == "" {
-		return false
-	}
-	return !strings.HasPrefix(value, "<system-reminder>") &&
-		!strings.HasPrefix(value, "<EPHEMERAL_MESSAGE>") &&
-		!strings.HasPrefix(value, antigravityUserRequestTag)
+	out.WriteString(text[pos:])
+	return out.String()
 }
 
 func antigravityEphemeralMessageText(text string) string {

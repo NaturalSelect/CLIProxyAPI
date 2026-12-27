@@ -1424,8 +1424,12 @@ oauth:
       # prompt-cloak: false           # optional: move the real system prompt into an <EPHEMERAL_MESSAGE> at the start of the
                                     # first user turn. The built-in Antigravity prompt replaces the system instruction text,
                                     # even when the caller provides no instructions. Moved text is not obfuscated.
-                                    # User text in every user turn is wrapped in <USER_REQUEST>, as the Antigravity client does,
-                                    # except for callers whose User-Agent starts with "antigravity", which already wrap it.
+                                    # Each user text field is parsed separately. Plain text is wrapped in <USER_REQUEST>
+                                    # alongside mapped XML. Existing <system-reminder>, <EPHEMERAL_MESSAGE> and <USER_REQUEST>
+                                    # blocks stay intact. Malformed XML is treated as plain text for that field.
+                                    # The built-in placeholder mappings cover only /raw/ctx and /raw/ctx/item. Other valid
+                                    # XML elements, including HTML examples, return HTTP 400. Paths are case-sensitive.
+                                    # User-Agents starting with "antigravity" skip user text mapping and wrapping.
       # sensitive-words:              # optional: words to obfuscate with combining grapheme joiners (U+034F) in system instructions
       #   - "API"
       #   - "proxy"

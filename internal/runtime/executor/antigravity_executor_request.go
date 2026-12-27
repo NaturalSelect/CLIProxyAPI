@@ -120,6 +120,7 @@ type antigravityPreparedRequest struct {
 	originalPayload    []byte
 	originalTranslated []byte
 	translated         []byte
+	promptCloak        *helps.AntigravityPromptCloak
 	cooldownRejected   bool
 }
 
@@ -141,7 +142,7 @@ func (e *AntigravityExecutor) prepareAntigravityRequest(ctx context.Context, aut
 		}
 		return err
 	}
-	translate := func(credential *cliproxyauth.Auth) error {
+	translatePayload := func(credential *cliproxyauth.Auth) error {
 		translateCtx := cache.WithSignatureCacheScope(ctx, antigravitySignatureCacheScope(credential))
 		model := helps.SelectAntigravityRequestModel(translateCtx, e.cfg, credential, req.Model, baseModel, from.String(), source, countTokens)
 		if model.ID != baseModel {
@@ -192,6 +193,14 @@ func (e *AntigravityExecutor) prepareAntigravityRequest(ctx context.Context, aut
 		var errTranslate error
 		prepared.originalTranslated, prepared.translated, errTranslate = helps.TranslateRequestEnvelopePairWithCodexMultiAgentV2(translateCtx, opts.Headers, e.cfg, from, to, envelope, original, original)
 		return errTranslate
+	}
+	translate := func(credential *cliproxyauth.Auth) error {
+		if errTranslate := translatePayload(credential); errTranslate != nil {
+			return errTranslate
+		}
+		var errCloak error
+		prepared.promptCloak, errCloak = e.preparePromptCloak(prepared.translated, opts.Headers)
+		return errCloak
 	}
 	// A translation refusal must precede token refresh and any upstream request.
 	if errTranslate := translate(auth); errTranslate != nil {
@@ -2291,13 +2300,8 @@ func generateStableSessionIDFromContentsForAuth(contents ojson.Result, authID st
 		}
 		text := ""
 		content.Get("parts").ForEach(func(_, part ojson.Result) bool {
-			partText := part.Get("text").String()
-			// NOTE: Skip injected reminder and ephemeral parts, and ignore the user request envelope, so the ID follows the real user text.
-			if partText == "" || strings.HasPrefix(partText, "<system-reminder>") || strings.HasPrefix(partText, "<EPHEMERAL_MESSAGE>") {
-				return true
-			}
-			text = helps.UnwrapAntigravityUserRequest(partText)
-			return false
+			text = helps.UnwrapAntigravityUserRequest(part.Get("text").String())
+			return text == ""
 		})
 		if text == "" {
 			return true

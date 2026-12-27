@@ -54,7 +54,7 @@ func (e *AntigravityExecutor) CountTokens(ctx context.Context, auth *cliproxyaut
 	if errThinking := helps.ApplyAntigravityRequestThinkingDocContext(ctx, doc, req, opts, selection); errThinking != nil {
 		return cliproxyexecutor.Response{}, errThinking
 	}
-	doc = e.cloakSystemInstructionDoc(doc, opts.Headers)
+	e.cloakSystemInstructionDoc(doc, prepared.promptCloak)
 	helps.PrepareAntigravityClaudeStructuredOutputDoc(selection.ID, doc)
 	antigravitygemini.NormalizeAntigravityRequestDoc(doc)
 	antigravitygemini.EnsureAntigravityClaudeFunctionCallIDsDoc(selection.ID, doc)

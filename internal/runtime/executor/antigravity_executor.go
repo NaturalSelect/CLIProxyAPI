@@ -136,26 +136,28 @@ func (e *AntigravityExecutor) obfuscateSensitiveWordsDoc(doc *ojson.Doc) bool {
 	return helps.ObfuscateSensitiveWordsInSystemInstructionDoc(doc, matcher)
 }
 
-// NOTE: Apply prompt-cloak before obfuscation so the moved instruction stays intact.
-func (e *AntigravityExecutor) cloakSystemInstructionDoc(doc *ojson.Doc, headers http.Header) *ojson.Doc {
-	if doc == nil {
-		return doc
+func (e *AntigravityExecutor) preparePromptCloak(translated []byte, headers http.Header) (*helps.AntigravityPromptCloak, error) {
+	if e.cfg == nil || !e.cfg.Antigravity.PromptCloak {
+		return nil, nil
 	}
-	if e != nil && e.cfg != nil {
-		if e.cfg.Antigravity.PromptCloak {
-			wrapUserRequests := !helps.IsAntigravityClientUserAgent(headers.Get("User-Agent"))
-			helps.ApplyAntigravityPromptCloak(doc, wrapUserRequests)
-		} else if e.cfg.Antigravity.IdentityConfuse {
-			helps.PrependAntigravityIdentityInstructionDoc(doc)
-		}
+	if helps.IsAntigravityClientUserAgent(headers.Get("User-Agent")) {
+		return &helps.AntigravityPromptCloak{}, nil
 	}
-	e.obfuscateSensitiveWordsDoc(doc)
-	return doc
+	cloak, err := helps.PrepareAntigravityPromptCloak(ojson.GetBytesNoCopy(translated, "request.contents"))
+	if err != nil {
+		return nil, statusErr{code: http.StatusBadRequest, msg: err.Error(), requestScoped: true, requestStop: true}
+	}
+	return cloak, nil
 }
 
-// cloakSystemInstruction is the byte-slice form of cloakSystemInstructionDoc.
-func (e *AntigravityExecutor) cloakSystemInstruction(payload []byte) []byte {
-	return e.cloakSystemInstructionDoc(ojson.NewDoc(payload), nil).Bytes()
+// NOTE: Apply prompt-cloak before obfuscation so the moved instruction stays intact.
+func (e *AntigravityExecutor) cloakSystemInstructionDoc(doc *ojson.Doc, cloak *helps.AntigravityPromptCloak) {
+	if cloak != nil {
+		cloak.Apply(doc)
+	} else if e.cfg != nil && e.cfg.Antigravity.IdentityConfuse {
+		helps.PrependAntigravityIdentityInstructionDoc(doc)
+	}
+	e.obfuscateSensitiveWordsDoc(doc)
 }
 
 // Each Antigravity credential gets its own HTTP/1.1 connection pool. Sessions routed

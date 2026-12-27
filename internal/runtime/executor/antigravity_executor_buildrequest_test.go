@@ -229,6 +229,12 @@ func TestGenerateStableSessionIDSkipsSystemReminderParts(t *testing.T) {
 	wrappedFirstOfMany := generateStableSessionID([]byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"<USER_REQUEST>\nhello"},{"text":"more\n</USER_REQUEST>"}]}]}}`))
 	wrappedOtherText := generateStableSessionID([]byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"<USER_REQUEST>\ngoodbye\n</USER_REQUEST>"}]}]}}`))
 
+	mixed := generateStableSessionID([]byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"<system-reminder>Rules A</system-reminder><USER_REQUEST>\nhello\n</USER_REQUEST>"}]}]}}`))
+	mixedOtherReminder := generateStableSessionID([]byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"<system-reminder>Rules B</system-reminder><USER_REQUEST>\nhello\n</USER_REQUEST>"}]}]}}`))
+	mixedOtherUser := generateStableSessionID([]byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"<system-reminder>Rules A</system-reminder><USER_REQUEST>\ngoodbye\n</USER_REQUEST>"}]}]}}`))
+	if mixed != plain || mixedOtherReminder != plain || mixedOtherUser != otherUserText {
+		t.Fatal("mixed-field session ID must depend only on the user request")
+	}
 	if wrapped != plain {
 		t.Fatalf("session ID with user request envelope = %q, want %q", wrapped, plain)
 	}

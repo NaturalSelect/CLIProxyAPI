@@ -5,14 +5,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/MoeForge/moego/base64"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/MoeForge/moego/base64"
 	"github.com/MoeForge/moego/ojson"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/cache"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
@@ -1727,13 +1728,24 @@ func TestAntigravityDefaultFingerprintsObfuscatesSystemInstructionOnly(t *testin
 	}
 }
 
+func (e *AntigravityExecutor) cloakSystemInstruction(t *testing.T, payload []byte, headers http.Header) []byte {
+	t.Helper()
+	cloak, err := e.preparePromptCloak(payload, headers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := ojson.NewDoc(payload)
+	e.cloakSystemInstructionDoc(doc, cloak)
+	return doc.Bytes()
+}
+
 func TestAntigravityPromptCloakKeepsMovedTextUnobfuscated(t *testing.T) {
 	executor := NewAntigravityExecutor(&config.Config{
 		Antigravity: config.AntigravityConfig{PromptCloak: true, SensitiveWords: []string{"proxy"}},
 	})
 	payload := []byte(`{"request":{"systemInstruction":{"parts":[{"text":"Use proxy safely"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
 
-	got := executor.cloakSystemInstruction(payload)
+	got := executor.cloakSystemInstruction(t, payload, nil)
 
 	if reminder := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); reminder != "<EPHEMERAL_MESSAGE>\n"+helps.AntigravityPromptCloakBasePrefix+"Use proxy safely\n</EPHEMERAL_MESSAGE>" {
 		t.Fatalf("reminder = %q, want unobfuscated moved text", reminder)
@@ -1768,7 +1780,7 @@ func TestAntigravityPromptCloakWrapsUserTextUnlessNativeClient(t *testing.T) {
 				headers.Set("User-Agent", tc.userAgent)
 			}
 
-			got := executor.cloakSystemInstructionDoc(ojson.NewDoc(payload), headers).Bytes()
+			got := executor.cloakSystemInstruction(t, payload, headers)
 
 			if text := ojson.GetBytes(got, "request.contents.0.parts.1.text").String(); text != tc.want {
 				t.Fatalf("user text = %q, want %q", text, tc.want)
@@ -1786,7 +1798,7 @@ func TestAntigravityPromptCloakDoesNotDuplicateIdentity(t *testing.T) {
 	})
 	payload := []byte(`{"request":{"systemInstruction":{"parts":[{"text":"Rules"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
 
-	got := executor.cloakSystemInstruction(payload)
+	got := executor.cloakSystemInstruction(t, payload, nil)
 
 	if count := strings.Count(string(got), "<identity>"); count != 1 {
 		t.Fatalf("identity count = %d, want 1; body=%s", count, got)
@@ -1799,13 +1811,117 @@ func TestAntigravityPromptCloakDisabledKeepsLegacyCloaking(t *testing.T) {
 	payload := []byte(`{"request":{"systemInstruction":{"parts":[{"text":"Use proxy safely"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
 
 	want := executor.obfuscateSensitiveWords(helps.PrependAntigravityIdentityInstruction(payload))
-	got := executor.cloakSystemInstruction(payload)
+	got := executor.cloakSystemInstruction(t, payload, nil)
 
 	if !bytes.Equal(got, want) {
 		t.Fatalf("cloakSystemInstruction() = %s, want %s", got, want)
 	}
 	if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != "hello" {
 		t.Fatalf("legacy cloaking must not touch user content, got %q", text)
+	}
+}
+
+func TestAntigravityPromptCloakRejectsBeforeAuth(t *testing.T) {
+	for _, tc := range []struct{ operation, model string }{
+		{"execute", "gemini-3-flash"},
+		{"execute", "claude-sonnet-4-6"},
+		{"stream", "gemini-3-flash"},
+		{"count", "gemini-3-flash"},
+	} {
+		t.Run(tc.operation+"/"+tc.model, func(t *testing.T) {
+			var calls atomic.Int32
+			rt := roundTripperFunc(func(*http.Request) (*http.Response, error) {
+				calls.Add(1)
+				return nil, errors.New("unexpected transport call")
+			})
+			ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
+			executor := NewAntigravityExecutor(&config.Config{Antigravity: config.AntigravityConfig{PromptCloak: true}})
+			auth := testAntigravityAuth("https://example.invalid")
+			auth.Metadata["expired"] = time.Now().Add(-time.Hour).Format(time.RFC3339)
+			auth.Metadata["refresh_token"] = "test-refresh"
+			req := cliproxyexecutor.Request{Model: tc.model, Payload: []byte(`{"contents":[{"role":"user","parts":[{"text":"first"},{"text":"<item key='private'>secret</item>"}]}]}`)}
+			opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatGemini, Stream: tc.operation == "stream"}
+			var err error
+			switch tc.operation {
+			case "execute":
+				_, err = executor.Execute(ctx, auth, req, opts)
+			case "stream":
+				stream, errStream := executor.ExecuteStream(ctx, auth, req, opts)
+				if stream != nil {
+					t.Fatal("invalid request started a stream")
+				}
+				err = errStream
+			case "count":
+				_, err = executor.CountTokens(ctx, auth, req, opts)
+			}
+			if n := calls.Load(); n != 0 {
+				t.Fatalf("made %d transport calls before rejection", n)
+			}
+			var rejection statusErr
+			if !errors.As(err, &rejection) || rejection.StatusCode() != http.StatusBadRequest || !rejection.IsRequestScoped() || !rejection.IsRequestStop() {
+				t.Fatalf("expected request-scoped non-retryable 400, got %#v", err)
+			}
+			if err.Error() != "Antigravity prompt-cloak: no mapping for XML tag <item> at /raw/item" {
+				t.Fatalf("unexpected error message: %q", err)
+			}
+		})
+	}
+}
+
+func TestAntigravityPromptCloakGeminiPayloadRules(t *testing.T) {
+	const mapped = "<AG_CONTEXT><AG_NOTE/></AG_CONTEXT>"
+	for _, tc := range []struct{ mode, first, second string }{
+		{"default", "<USER_REQUEST>\n<item>\n</USER_REQUEST>", mapped},
+		{"override", "<USER_REQUEST>\n<item>\n</USER_REQUEST>", "<configured/>"},
+		{"filter", "<USER_REQUEST>\n<item>\n</USER_REQUEST>", ""},
+		{"native", "<item>", "<unknown/>"},
+		{"disabled", "<item>", "<unknown/>"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			cfg := &config.Config{Antigravity: config.AntigravityConfig{PromptCloak: tc.mode != "disabled"}}
+			models := []config.PayloadModelRule{{Name: "gemini-3-flash", Protocol: "antigravity"}}
+			const field = "contents.0.parts.1.text"
+			opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatGemini}
+			payload := ojson.NewDoc([]byte(`{"contents":[{"role":"user","parts":[{"text":"<item>"},{"text":"<ctx/>"}]}]}`))
+			switch tc.mode {
+			case "override":
+				cfg.Payload.Override = []config.PayloadRule{{Models: models, Params: map[string]any{field: tc.second}}}
+			case "filter":
+				cfg.Payload.Filter = []config.PayloadFilterRule{{Models: models, Params: []string{field}}}
+			case "native", "disabled":
+				_ = payload.Set(field, "<unknown/>")
+				if tc.mode == "native" {
+					opts.Headers = http.Header{"User-Agent": {"Antigravity/1.2"}}
+				}
+			}
+			captured := make(chan []byte, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, errRead := io.ReadAll(r.Body)
+				if errRead != nil {
+					t.Error(errRead)
+				}
+				captured <- body
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}]}}`))
+			}))
+			defer server.Close()
+			auth := testAntigravityAuth(server.URL)
+			auth.Metadata["project_id"] = "project-1"
+			req := cliproxyexecutor.Request{Model: "gemini-3-flash", Payload: payload.Bytes()}
+			if _, err := NewAntigravityExecutor(cfg).Execute(context.Background(), auth, req, opts); err != nil {
+				t.Fatal(err)
+			}
+			request := ojson.GetBytes(<-captured, "request")
+			if got := request.Get("contents.0.parts.0.text").String(); got != tc.first {
+				t.Fatalf("malformed field = %q, want %q", got, tc.first)
+			}
+			if got := request.Get(field); got.String() != tc.second || got.Exists() != (tc.mode != "filter") {
+				t.Fatalf("second field = %q, want %q", got.Raw, tc.second)
+			}
+			if request.Get("systemInstruction").Exists() != cfg.Antigravity.PromptCloak {
+				t.Fatal("unexpected system instruction presence")
+			}
+		})
 	}
 }
 
@@ -1863,7 +1979,7 @@ func TestAntigravityPromptCloakAppliesToStream(t *testing.T) {
 }
 
 func TestAntigravityPromptCloakAppliesToClaudeTarget(t *testing.T) {
-	payload := []byte(`{"model":"claude-sonnet-4-6","max_tokens":64,"system":"Answer in French.","messages":[{"role":"user","content":[{"type":"text","text":"hello"}]}]}`)
+	payload := []byte(`{"model":"claude-sonnet-4-6","max_tokens":64,"system":"Answer in French.","messages":[{"role":"user","content":[{"type":"text","text":"ask <ctx>one <item>two</item></ctx> now"}]}]}`)
 	sse := "data: {\"response\":{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}]}}\n\n"
 
 	type callFunc func(e *AntigravityExecutor, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) error
@@ -1939,8 +2055,9 @@ func TestAntigravityPromptCloakAppliesToClaudeTarget(t *testing.T) {
 			if got := ojson.GetBytes(body, "request.contents.0.parts.0.text").String(); got != "<EPHEMERAL_MESSAGE>\n"+helps.AntigravityPromptCloakBasePrefix+"Answer in French.\n</EPHEMERAL_MESSAGE>" {
 				t.Fatalf("first user part = %q; body=%s", got, body)
 			}
-			if got := ojson.GetBytes(body, "request.contents.0.parts.1.text").String(); got != "<USER_REQUEST>\nhello\n</USER_REQUEST>" {
-				t.Fatalf("second user part = %q, want hello; body=%s", got, body)
+			const want = "<USER_REQUEST>\nask \n</USER_REQUEST><AG_CONTEXT><AG_NOTE>one <AG_ITEM>two</AG_ITEM></AG_NOTE></AG_CONTEXT><USER_REQUEST>\n now\n</USER_REQUEST>"
+			if got := ojson.GetBytes(body, "request.contents.0.parts.1.text").String(); got != want {
+				t.Fatalf("second user part = %q, want %q", got, want)
 			}
 			if got := ojson.GetBytes(body, "request.systemInstruction.parts.0.text").String(); !strings.HasPrefix(got, "<identity>") || strings.Contains(got, "Answer in French.") {
 				t.Fatalf("static system text = %q; body=%s", got, body)
