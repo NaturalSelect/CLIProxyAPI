@@ -30,8 +30,8 @@ type AntigravityPromptCloak struct {
 
 type antigravityPromptEdit struct{ path, text string }
 
-// NOTE: Validate the entire translated request before authentication without changing the payload rule source.
-func PrepareAntigravityPromptCloak(contents ojson.Result) (*AntigravityPromptCloak, error) {
+// NOTE: Stage edits without changing the translated source used by payload rules.
+func PrepareAntigravityPromptCloak(contents ojson.Result) *AntigravityPromptCloak {
 	cloak := &AntigravityPromptCloak{}
 	for idx, turn := range contents.Array() {
 		if turn.Get("role").String() != "user" {
@@ -47,9 +47,7 @@ func PrepareAntigravityPromptCloak(contents ojson.Result) (*AntigravityPromptClo
 			}
 			if text := part.Get("text"); text.Type == ojson.String {
 				fields[i] = text.String()
-				if err := assembly.addField(i, fields[i]); err != nil {
-					return nil, err
-				}
+				assembly.addField(i, fields[i])
 			}
 		}
 		assembly.flush()
@@ -60,7 +58,7 @@ func PrepareAntigravityPromptCloak(contents ojson.Result) (*AntigravityPromptClo
 			}
 		}
 	}
-	return cloak, nil
+	return cloak
 }
 
 func (cloak *AntigravityPromptCloak) Apply(doc *ojson.Doc) {

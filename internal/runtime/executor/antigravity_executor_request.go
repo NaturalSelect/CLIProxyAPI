@@ -198,9 +198,8 @@ func (e *AntigravityExecutor) prepareAntigravityRequest(ctx context.Context, aut
 		if errTranslate := translatePayload(credential); errTranslate != nil {
 			return errTranslate
 		}
-		var errCloak error
-		prepared.promptCloak, errCloak = e.preparePromptCloak(prepared.translated, opts.Headers)
-		return errCloak
+		prepared.promptCloak = e.preparePromptCloak(prepared.translated, opts.Headers)
+		return nil
 	}
 	// A translation refusal must precede token refresh and any upstream request.
 	if errTranslate := translate(auth); errTranslate != nil {

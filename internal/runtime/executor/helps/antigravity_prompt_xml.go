@@ -2,7 +2,6 @@ package helps
 
 import (
 	"encoding/xml"
-	"fmt"
 	"io"
 	"strings"
 )
@@ -83,16 +82,13 @@ func (element *antigravityPromptElement) attribute(name string) string {
 	return ""
 }
 
-func (rules antigravityPromptRules) match(text, parent string, elements []*antigravityPromptElement, i int) (antigravityPromptRule, bool) {
+func (rules antigravityPromptRules) matchRoot(text string, elements []*antigravityPromptElement, i int) (antigravityPromptRule, bool) {
 	element := elements[i]
 	switch element.name {
 	case "system-reminder", "EPHEMERAL_MESSAGE", "USER_REQUEST":
 		return antigravityPromptRule{opaque: true}, true
 	}
 	rule, ok := rules[element.name]
-	if parent != "/raw" {
-		return rule, ok
-	}
 	if !ok {
 		key, external := strings.CutPrefix(element.name, "external_")
 		if external && key != "" && !strings.Contains(key, ":") {
@@ -123,16 +119,7 @@ func (rules antigravityPromptRules) match(text, parent string, elements []*antig
 	return rule, ok
 }
 
-func (rules antigravityPromptRules) lookup(text, parent string, siblings []*antigravityPromptElement, index int) (antigravityPromptRule, error) {
-	rule, ok := rules.match(text, parent, siblings, index)
-	if !ok {
-		name := siblings[index].name
-		return rule, fmt.Errorf("Antigravity prompt-cloak: no mapping for XML tag <%s> at %s/%s", name, parent, name)
-	}
-	return rule, nil
-}
-
-func (rule antigravityPromptRule) writeMapped(out *strings.Builder, text, parent string, element *antigravityPromptElement) error {
+func (rule antigravityPromptRule) writeMapped(out *strings.Builder, text string, element *antigravityPromptElement) {
 	if rule.wrap != "" {
 		out.WriteString("<" + rule.wrap + ">")
 	}
@@ -143,9 +130,7 @@ func (rule antigravityPromptRule) writeMapped(out *strings.Builder, text, parent
 	}
 	out.WriteString(text[start:element.openEnd])
 	if element.closeStart != element.end {
-		if err := rule.writeBody(out, text, parent, element); err != nil {
-			return err
-		}
+		rule.writeBody(out, text, element)
 		start = element.closeStart
 		if rule.rename != "" {
 			out.WriteString("</" + rule.rename)
@@ -156,25 +141,20 @@ func (rule antigravityPromptRule) writeMapped(out *strings.Builder, text, parent
 	if rule.wrap != "" {
 		out.WriteString("</" + rule.wrap + ">")
 	}
-	return nil
 }
 
-func (rule antigravityPromptRule) writeBody(out *strings.Builder, text, parent string, element *antigravityPromptElement) error {
+func (rule antigravityPromptRule) writeBody(out *strings.Builder, text string, element *antigravityPromptElement) {
 	pos := element.openEnd
-	if !rule.opaque && len(element.children) > 0 {
-		path := parent + "/" + element.name
-		for i, child := range element.children {
+	if !rule.opaque && len(rule.children) > 0 {
+		for _, child := range element.children {
+			childRule, ok := rule.children[child.name]
+			if !ok {
+				continue
+			}
 			out.WriteString(text[pos:child.start])
-			childRule, err := rule.children.lookup(text, path, element.children, i)
-			if err != nil {
-				return err
-			}
-			if err := childRule.writeMapped(out, text, path, child); err != nil {
-				return err
-			}
+			childRule.writeMapped(out, text, child)
 			pos = child.end
 		}
 	}
 	out.WriteString(text[pos:element.closeStart])
-	return nil
 }

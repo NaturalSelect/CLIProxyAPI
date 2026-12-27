@@ -14,11 +14,7 @@ func cloakedAntigravityPayload(t *testing.T, payload []byte, wrapUserRequests bo
 	doc := ojson.NewDoc(payload)
 	cloak := &AntigravityPromptCloak{}
 	if wrapUserRequests {
-		var err error
-		cloak, err = PrepareAntigravityPromptCloak(doc.Get("request.contents"))
-		if err != nil {
-			t.Fatal(err)
-		}
+		cloak = PrepareAntigravityPromptCloak(doc.Get("request.contents"))
 	}
 	cloak.Apply(doc)
 	got := doc.Bytes()
@@ -242,11 +238,7 @@ func TestAntigravityPromptCloakTurnOrder(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, input := range []string{tc.input, tc.want} {
-				got, err := mapAntigravityPromptTurn([]string{input})
-				if err != nil {
-					t.Fatal(err)
-				}
-				if text := got[0].String(); text != tc.want {
+				if text := mapAntigravityPromptText(input); text != tc.want {
 					t.Fatalf("assembled turn = %q, want %q", text, tc.want)
 				}
 			}
@@ -293,24 +285,31 @@ func TestAntigravityPromptCloakTurnOrderAcrossParts(t *testing.T) {
 	}
 }
 
-func TestAntigravityPromptCloakRejectsWholeRequest(t *testing.T) {
-	payload := []byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"<summary/>"}]},{"role":"user","parts":[{"text":"<item/>"}]}]}}`)
+func TestAntigravityPromptCloakStagesUnmappedXML(t *testing.T) {
+	payload := []byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"<summary/>"}]},{"role":"user","parts":[{"text":"first"},{"inlineData":{"data":"AA=="}},{"text":"<item/>"}]}]}}`)
 	doc := ojson.NewDoc(payload)
-	cloak, err := PrepareAntigravityPromptCloak(doc.Get("request.contents"))
-	if err == nil || cloak != nil || doc.String() != string(payload) {
-		t.Fatal("a missing mapping must discard all edits and leave the document intact")
+	cloak := PrepareAntigravityPromptCloak(doc.Get("request.contents"))
+	if doc.String() != string(payload) {
+		t.Fatal("preparation changed the source used by payload rules")
+	}
+	cloak.Apply(doc)
+	for path, want := range map[string]string{
+		"0.parts.0.text":            "<CONTEXT_SUMMARY/>",
+		"1.parts.0.text":            "<USER_REQUEST>\nfirst",
+		"1.parts.1.inlineData.data": "AA==",
+		"1.parts.2.text":            "<item/>\n</USER_REQUEST>",
+	} {
+		if got := doc.Get("request.contents." + path).String(); got != want {
+			t.Errorf("%s = %q, want %q", path, got, want)
+		}
 	}
 }
 
-func mapAntigravityPromptTurn(fields []string) ([]strings.Builder, error) {
-	turn := antigravityTurnAssembly{out: make([]strings.Builder, len(fields))}
-	for i, text := range fields {
-		if err := turn.addField(i, text); err != nil {
-			return nil, err
-		}
-	}
+func mapAntigravityPromptText(text string) string {
+	turn := antigravityTurnAssembly{out: make([]strings.Builder, 1)}
+	turn.addField(0, text)
 	turn.flush()
-	return turn.out, nil
+	return turn.out[0].String()
 }
 
 func TestAntigravityPromptCloakXPathMappings(t *testing.T) {
@@ -337,9 +336,9 @@ func TestAntigravityPromptCloakXPathMappings(t *testing.T) {
 				if len(elements) != 1 || elements[0].name != target {
 					t.Fatalf("invalid target tag %q at %s", target, path)
 				}
-				nativeRule, err := antigravityPromptXPathMappings.lookup(native, "/raw", elements, 0)
-				if err != nil || !nativeRule.opaque || nativeRule.wrap != "" || nativeRule.rename != "" {
-					t.Fatalf("%s must target a native envelope, got %s: %v", path, native, err)
+				nativeRule, ok := antigravityPromptXPathMappings.matchRoot(native, elements, 0)
+				if !ok || !nativeRule.opaque || nativeRule.wrap != "" || nativeRule.rename != "" {
+					t.Fatalf("%s must target a native envelope, got %s", path, native)
 				}
 			}
 			check(path, rule.children)
@@ -364,12 +363,8 @@ func TestAntigravityPromptCloakXML(t *testing.T) {
 		{"directive", `<!DOCTYPE doc><unknown/>`, wrap(`<!DOCTYPE doc><unknown/>`)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := mapAntigravityPromptTurn([]string{tc.text})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got[0].String() != tc.want {
-				t.Fatalf("mapped text = %q, want %q", got[0].String(), tc.want)
+			if got := mapAntigravityPromptText(tc.text); got != tc.want {
+				t.Fatalf("mapped text = %q, want %q", got, tc.want)
 			}
 		})
 	}
@@ -437,52 +432,57 @@ model
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, input := range []string{tc.text, tc.want} {
-				got, err := mapAntigravityPromptTurn([]string{input})
-				if err != nil {
-					t.Fatal(err)
-				}
-				if got[0].String() != tc.want {
-					t.Fatalf("mapped %q to %q, want %q", input, got[0].String(), tc.want)
+				if got := mapAntigravityPromptText(input); got != tc.want {
+					t.Fatalf("mapped %q to %q, want %q", input, got, tc.want)
 				}
 			}
 		})
 	}
 }
 
-func TestAntigravityPromptCloakMissingMapping(t *testing.T) {
-	for _, tc := range []struct{ text, tag, path string }{
-		{`<item key="private">secret</item>`, "item", "/raw/item"},
-		{`<user_query><other/></user_query>`, "other", "/raw/user_query/other"},
-		{`<USER_QUERY/>`, "USER_QUERY", "/raw/USER_QUERY"},
-		{`<summary><read-files><read-files/></read-files></summary>`, "read-files", "/raw/summary/read-files/read-files"},
-		{`<environment_context><status/></environment_context>`, "status", "/raw/environment_context/status"},
-		{`<environment_context><network><path/></network></environment_context>`, "path", "/raw/environment_context/network/path"},
-		{`<task-notification><summary><read-files/></summary></task-notification>`, "read-files", "/raw/task-notification/summary/read-files"},
-		{`<loaded_skill><path/></loaded_skill>`, "path", "/raw/loaded_skill/path"},
-		{`<skill_information><skills_referenced><name/></skills_referenced></skill_information>`, "name", "/raw/skill_information/skills_referenced/name"},
-		{`<event kind='other'><result/></event>`, "result", "/raw/event/result"},
-		{`<name/>`, "name", "/raw/name"},
-		{`<result/>`, "result", "/raw/result"},
-		{`<message/>`, "message", "/raw/message"},
-		{`<input/>`, "input", "/raw/input"},
-		{`<input x:source='plugin'/>`, "input", "/raw/input"},
-		{`<path/>`, "path", "/raw/path"},
-		{`<type/><content/>`, "type", "/raw/type"},
-		{`<think>not a title marker</think>`, "think", "/raw/think"},
-		{`<external_/>`, "external_", "/raw/external_"},
-		{`<external_ns:other/>`, "external_ns:other", "/raw/external_ns:other"},
-		{`<skill><external_goal_objective/></skill>`, "external_goal_objective", "/raw/skill/external_goal_objective"},
-		{`<system_instruction_update><section action='remove'/></system_instruction_update>`, "system_instruction_update", "/raw/system_instruction_update"},
-		{`<turn><file/></turn>`, "turn", "/raw/turn"},
-		{`<sample-group/>`, "sample-group", "/raw/sample-group"},
-		{`<developer_instructions/>`, "developer_instructions", "/raw/developer_instructions"},
-		{`<translation/>`, "translation", "/raw/translation"},
+func TestAntigravityPromptCloakUnmappedXML(t *testing.T) {
+	for _, text := range []string{
+		`<item key="private">secret</item>`,
+		`<USER_QUERY/><name/><result/><message/>`,
+		`<input/><input x:source='plugin'/><channel/>`,
+		`<path/>`, `<type/><content/>`, `<think>not a title marker</think>`,
+		`<external_/><external_ns:other/>`,
+		`<system_instruction_update><section action='remove'/></system_instruction_update>`,
+		`<turn><file/></turn><sample-group/><developer_instructions/><translation/>`,
+		"  <a/> \n\t<b>unchanged</b>  ",
+		`Review <div title='a&gt;b'>é &amp; &#x20;<!--keep--><![CDATA[<tag/>]]><user_query>example</user_query><file/></div > now`,
+		`<unknown><USER_REQUEST>quoted</USER_REQUEST><EPHEMERAL_MESSAGE>example</EPHEMERAL_MESSAGE></unknown>`,
 	} {
-		got, err := mapAntigravityPromptTurn([]string{"first", tc.text})
-		want := "Antigravity prompt-cloak: no mapping for XML tag <" + tc.tag + "> at " + tc.path
-		if got != nil || err == nil || err.Error() != want {
-			t.Fatalf("got %v, %v; want no edits and %q", got, err, want)
+		want := "<USER_REQUEST>\n" + text + "\n</USER_REQUEST>"
+		if got := mapAntigravityPromptText(text); got != want {
+			t.Errorf("mapped %q to %q, want %q", text, got, want)
 		}
+	}
+}
+
+func TestAntigravityPromptCloakUnmappedSiblingsAndChildren(t *testing.T) {
+	request := func(text string) string { return "<USER_REQUEST>\n" + text + "\n</USER_REQUEST>" }
+	metadata := func(text string) string { return "\n<ADDITIONAL_METADATA>\n" + text + "\n</ADDITIONAL_METADATA>" }
+	const unknown = `<future id='a'><skill/><user_query>example</user_query></future>`
+	const worker = `<task-notification><summary><read-files/></summary></task-notification>`
+	const event = `<event kind='other'><result/></event>`
+	for _, tc := range []struct{ name, input, want string }{
+		{"mixed prose", `<file/>Check ` + unknown + ` and <b/> now`, request(`Check `+unknown+` and <b/> now`) + metadata(`<file/>`)},
+		{"native request follows", unknown + "\n<USER_REQUEST>ask</USER_REQUEST>", request(unknown+"\n") + `<USER_REQUEST>ask</USER_REQUEST>`},
+		{"request body", `<user_query>Check <other/></user_query>`, request(`Check <other/>`)},
+		{"history", `<background_context>` + unknown + `<user_query>old</user_query></background_context>`, `<CONTEXT_SUMMARY>` + unknown + `<quoted_user_message>old</quoted_user_message></CONTEXT_SUMMARY>`},
+		{"nested file lists", `<summary><read-files><read-files/></read-files></summary>`, `<CONTEXT_SUMMARY><read-files><read-files/></read-files></CONTEXT_SUMMARY>`},
+		{"environment", `<environment_context><status/><network><path/></network></environment_context>`, request("") + metadata(`<status/><network><path/></network>`)},
+		{"worker", worker, `<untrusted_tool_result>` + worker + `</untrusted_tool_result>`},
+		{"event", event, `<untrusted_tool_result>` + event + `</untrusted_tool_result>`},
+		{"skill fields", `<loaded_skill><path/></loaded_skill><skill><external_goal_objective/></skill>`, request("") + metadata("<SKILL><path/></SKILL>\n<SKILL><external_goal_objective/></SKILL>")},
+		{"mapped siblings", `<skill_information><skill/>` + unknown + `<skills_referenced><name/></skills_referenced><skill/></skill_information>`, request("") + metadata(`<SKILL/>`+unknown+`<skills_referenced><name/></skills_referenced><SKILL/>`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := mapAntigravityPromptText(tc.input); got != tc.want {
+				t.Fatalf("mapped %q to %q, want %q", tc.input, got, tc.want)
+			}
+		})
 	}
 }
 

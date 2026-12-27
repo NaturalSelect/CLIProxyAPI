@@ -71,22 +71,20 @@ func (turn *antigravityTurnAssembly) add(field int, entry antigravityInputEntry)
 }
 
 // NOTE: Parse fields independently, before ordering. Incomplete fragments can't validate each other.
-func (turn *antigravityTurnAssembly) addField(field int, text string) error {
+func (turn *antigravityTurnAssembly) addField(field int, text string) {
 	elements := readAntigravityPromptElements(text)
 	pos := 0
 	for i, element := range elements {
-		rule, err := antigravityPromptXPathMappings.lookup(text, "/raw", elements, i)
-		if err != nil {
-			return err
+		rule, ok := antigravityPromptXPathMappings.matchRoot(text, elements, i)
+		if !ok {
+			// NOTE: Leave the entire subtree in the request text, including any recognized descendants.
+			continue
 		}
-		entry, err := rule.inputEntry(text, element)
-		if err != nil {
-			return err
-		}
+		entry := rule.inputEntry(text, element)
 		prose := text[pos:element.start]
 		if strings.TrimSpace(prose) != "" {
 			// NOTE: Already rendered reviews are outside the native request. Never split ordinary prose by headings.
-			if pos == 0 && element.name == "USER_REQUEST" && strings.HasSuffix(prose, "\n") {
+			if i == 0 && element.name == "USER_REQUEST" && strings.HasSuffix(prose, "\n") {
 				turn.add(field, antigravityInputEntry{antigravityReview, "", strings.TrimSuffix(prose, "\n")})
 			} else {
 				turn.add(field, antigravityInputEntry{antigravityRequest, "USER_REQUEST", prose})
@@ -97,9 +95,7 @@ func (turn *antigravityTurnAssembly) addField(field int, text string) error {
 			// NOTE: Runtime notices, history and results are separate steps, not fields of a submission.
 			turn.flush()
 			turn.out[field].WriteString(prose)
-			if err := rule.writeMapped(&turn.out[field], text, "/raw", element); err != nil {
-				return err
-			}
+			rule.writeMapped(&turn.out[field], text, element)
 		} else {
 			if len(turn.entries) == 0 && pos > 0 && turn.empty == nil {
 				turn.out[field].WriteString(prose)
@@ -113,25 +109,22 @@ func (turn *antigravityTurnAssembly) addField(field int, text string) error {
 	} else if pos == 0 || len(turn.entries) == 0 {
 		turn.out[field].WriteString(text[pos:])
 	}
-	return nil
 }
 
-func (rule antigravityPromptRule) inputEntry(text string, element *antigravityPromptElement) (antigravityInputEntry, error) {
+func (rule antigravityPromptRule) inputEntry(text string, element *antigravityPromptElement) antigravityInputEntry {
 	tag := cmp.Or(rule.wrap, rule.rename, element.name)
 	entry := antigravityInputEntry{position: antigravityInputOrder(tag, element.name), tag: tag}
 	if entry.position == antigravitySeparateStep {
-		return entry, nil
+		return entry
 	}
 	var body strings.Builder
 	if rule.wrap != "" || element.name == "USER_REQUEST" || len(element.attrs) != 0 {
 		// NOTE: Keep protected requests and attributed envelopes whole. Only generated outer tags can be shared.
 		entry.tag = rule.wrap
 		rule.wrap = ""
-		if err := rule.writeMapped(&body, text, "/raw", element); err != nil {
-			return entry, err
-		}
-	} else if err := rule.writeBody(&body, text, "/raw", element); err != nil {
-		return entry, err
+		rule.writeMapped(&body, text, element)
+	} else {
+		rule.writeBody(&body, text, element)
 	}
 	entry.text = body.String()
 	if element.name == tag && strings.HasPrefix(entry.text, "\n") && strings.HasSuffix(entry.text, "\n") {
@@ -140,7 +133,7 @@ func (rule antigravityPromptRule) inputEntry(text string, element *antigravityPr
 	if tag != "USER_REQUEST" && strings.TrimSpace(entry.text) == "" {
 		entry.text = ""
 	}
-	return entry, nil
+	return entry
 }
 
 // NOTE: Keep the original text slots so media, side channels and payload-rule indices never move.

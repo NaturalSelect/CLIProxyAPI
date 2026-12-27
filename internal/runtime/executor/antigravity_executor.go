@@ -136,18 +136,14 @@ func (e *AntigravityExecutor) obfuscateSensitiveWordsDoc(doc *ojson.Doc) bool {
 	return helps.ObfuscateSensitiveWordsInSystemInstructionDoc(doc, matcher)
 }
 
-func (e *AntigravityExecutor) preparePromptCloak(translated []byte, headers http.Header) (*helps.AntigravityPromptCloak, error) {
+func (e *AntigravityExecutor) preparePromptCloak(translated []byte, headers http.Header) *helps.AntigravityPromptCloak {
 	if e.cfg == nil || !e.cfg.Antigravity.PromptCloak {
-		return nil, nil
+		return nil
 	}
 	if helps.IsAntigravityClientUserAgent(headers.Get("User-Agent")) {
-		return &helps.AntigravityPromptCloak{}, nil
+		return &helps.AntigravityPromptCloak{}
 	}
-	cloak, err := helps.PrepareAntigravityPromptCloak(ojson.GetBytesNoCopy(translated, "request.contents"))
-	if err != nil {
-		return nil, statusErr{code: http.StatusBadRequest, msg: err.Error(), requestScoped: true, requestStop: true}
-	}
-	return cloak, nil
+	return helps.PrepareAntigravityPromptCloak(ojson.GetBytesNoCopy(translated, "request.contents"))
 }
 
 // NOTE: Apply prompt-cloak before obfuscation so the moved instruction stays intact.

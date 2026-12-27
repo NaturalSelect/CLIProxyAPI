@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1730,10 +1729,7 @@ func TestAntigravityDefaultFingerprintsObfuscatesSystemInstructionOnly(t *testin
 
 func (e *AntigravityExecutor) cloakSystemInstruction(t *testing.T, payload []byte, headers http.Header) []byte {
 	t.Helper()
-	cloak, err := e.preparePromptCloak(payload, headers)
-	if err != nil {
-		t.Fatal(err)
-	}
+	cloak := e.preparePromptCloak(payload, headers)
 	doc := ojson.NewDoc(payload)
 	e.cloakSystemInstructionDoc(doc, cloak)
 	return doc.Bytes()
@@ -1821,57 +1817,11 @@ func TestAntigravityPromptCloakDisabledKeepsLegacyCloaking(t *testing.T) {
 	}
 }
 
-func TestAntigravityPromptCloakRejectsBeforeAuth(t *testing.T) {
-	for _, tc := range []struct{ operation, model string }{
-		{"execute", "gemini-3-flash"},
-		{"execute", "claude-sonnet-4-6"},
-		{"stream", "gemini-3-flash"},
-		{"count", "gemini-3-flash"},
-	} {
-		t.Run(tc.operation+"/"+tc.model, func(t *testing.T) {
-			var calls atomic.Int32
-			rt := roundTripperFunc(func(*http.Request) (*http.Response, error) {
-				calls.Add(1)
-				return nil, errors.New("unexpected transport call")
-			})
-			ctx := context.WithValue(context.Background(), "cliproxy.roundtripper", http.RoundTripper(rt))
-			executor := NewAntigravityExecutor(&config.Config{Antigravity: config.AntigravityConfig{PromptCloak: true}})
-			auth := testAntigravityAuth("https://example.invalid")
-			auth.Metadata["expired"] = time.Now().Add(-time.Hour).Format(time.RFC3339)
-			auth.Metadata["refresh_token"] = "test-refresh"
-			req := cliproxyexecutor.Request{Model: tc.model, Payload: []byte(`{"contents":[{"role":"user","parts":[{"text":"first"},{"text":"<item key='private'>secret</item>"}]}]}`)}
-			opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatGemini, Stream: tc.operation == "stream"}
-			var err error
-			switch tc.operation {
-			case "execute":
-				_, err = executor.Execute(ctx, auth, req, opts)
-			case "stream":
-				stream, errStream := executor.ExecuteStream(ctx, auth, req, opts)
-				if stream != nil {
-					t.Fatal("invalid request started a stream")
-				}
-				err = errStream
-			case "count":
-				_, err = executor.CountTokens(ctx, auth, req, opts)
-			}
-			if n := calls.Load(); n != 0 {
-				t.Fatalf("made %d transport calls before rejection", n)
-			}
-			var rejection statusErr
-			if !errors.As(err, &rejection) || rejection.StatusCode() != http.StatusBadRequest || !rejection.IsRequestScoped() || !rejection.IsRequestStop() {
-				t.Fatalf("expected request-scoped non-retryable 400, got %#v", err)
-			}
-			if err.Error() != "Antigravity prompt-cloak: no mapping for XML tag <item> at /raw/item" {
-				t.Fatalf("unexpected error message: %q", err)
-			}
-		})
-	}
-}
-
 func TestAntigravityPromptCloakGeminiPayloadRules(t *testing.T) {
 	const mapped = "\n<ADDITIONAL_METADATA>\n<file path='test.go'/>\n</ADDITIONAL_METADATA>"
 	for _, tc := range []struct{ mode, first, second string }{
 		{"default", "<USER_REQUEST>\n<item>\n</USER_REQUEST>", mapped},
+		{"unknown", "<USER_REQUEST>\n<item key='a'><file/></item>\n</USER_REQUEST>", mapped},
 		{"override", "<USER_REQUEST>\n<item>\n</USER_REQUEST>", "<configured/>"},
 		{"filter", "<USER_REQUEST>\n<item>\n</USER_REQUEST>", ""},
 		{"native", "<item>", "<unknown/>"},
@@ -1884,6 +1834,8 @@ func TestAntigravityPromptCloakGeminiPayloadRules(t *testing.T) {
 			opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatGemini}
 			payload := ojson.NewDoc([]byte(`{"contents":[{"role":"user","parts":[{"text":"<item>"},{"text":"<file path='test.go'/>"}]}]}`))
 			switch tc.mode {
+			case "unknown":
+				_ = payload.Set("contents.0.parts.0.text", "<item key='a'><file/></item>")
 			case "override":
 				cfg.Payload.Override = []config.PayloadRule{{Models: models, Params: map[string]any{field: tc.second}}}
 			case "filter":
@@ -1913,7 +1865,7 @@ func TestAntigravityPromptCloakGeminiPayloadRules(t *testing.T) {
 			}
 			request := ojson.GetBytes(<-captured, "request")
 			if got := request.Get("contents.0.parts.0.text").String(); got != tc.first {
-				t.Fatalf("malformed field = %q, want %q", got, tc.first)
+				t.Fatalf("first field = %q, want %q", got, tc.first)
 			}
 			if got := request.Get(field); got.String() != tc.second || got.Exists() != (tc.mode != "filter") {
 				t.Fatalf("second field = %q, want %q", got.Raw, tc.second)
@@ -1979,7 +1931,7 @@ func TestAntigravityPromptCloakAppliesToStream(t *testing.T) {
 }
 
 func TestAntigravityPromptCloakAppliesToClaudeTarget(t *testing.T) {
-	payload := []byte(`{"model":"claude-sonnet-4-6","max_tokens":64,"system":"Answer in French.","messages":[{"role":"user","content":[{"type":"text","text":"ask <background_context>Earlier: <user_query>test</user_query></background_context><USER_SETTINGS_CHANGE>model B</USER_SETTINGS_CHANGE><file path='a'/> now"}]}]}`)
+	payload := []byte(`{"model":"claude-sonnet-4-6","max_tokens":64,"system":"Answer in French.","messages":[{"role":"user","content":[{"type":"text","text":"ask <item id='a'/> <background_context>Earlier: <future/><user_query>test</user_query></background_context><USER_SETTINGS_CHANGE>model B</USER_SETTINGS_CHANGE><file path='a'/> now"}]}]}`)
 	sse := "data: {\"response\":{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}]}}\n\n"
 
 	type callFunc func(e *AntigravityExecutor, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) error
@@ -2055,7 +2007,7 @@ func TestAntigravityPromptCloakAppliesToClaudeTarget(t *testing.T) {
 			if got := ojson.GetBytes(body, "request.contents.0.parts.0.text").String(); got != "<EPHEMERAL_MESSAGE>\n"+helps.AntigravityPromptCloakBasePrefix+"Answer in French.\n</EPHEMERAL_MESSAGE>" {
 				t.Fatalf("first user part = %q; body=%s", got, body)
 			}
-			const want = "<USER_REQUEST>\nask \n</USER_REQUEST><CONTEXT_SUMMARY>Earlier: <quoted_user_message>test</quoted_user_message></CONTEXT_SUMMARY><USER_REQUEST>\n now\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n<file path='a'/>\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nmodel B\n</USER_SETTINGS_CHANGE>"
+			const want = "<USER_REQUEST>\nask <item id='a'/> \n</USER_REQUEST><CONTEXT_SUMMARY>Earlier: <future/><quoted_user_message>test</quoted_user_message></CONTEXT_SUMMARY><USER_REQUEST>\n now\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n<file path='a'/>\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nmodel B\n</USER_SETTINGS_CHANGE>"
 			if got := ojson.GetBytes(body, "request.contents.0.parts.1.text").String(); got != want {
 				t.Fatalf("second user part = %q, want %q", got, want)
 			}

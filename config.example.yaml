@@ -1431,8 +1431,8 @@ oauth:
                                     # Case-sensitive paths map Angela, Claude Code, Codex, DeepSeek Harness, Grok Build and Pi
                                     # requests, metadata, skills, history and results to Antigravity blocks. For example,
                                     # <user_query> is a request at the top level but quoted history inside <background_context>.
-                                    # Files and other opaque data keep their markup. Unmapped elements in well-formed XML
-                                    # outside those blocks return HTTP 400 before authentication.
+                                    # Unmapped XML stays verbatim inside <USER_REQUEST> or its mapped parent. Tags inside
+                                    # an unmapped element, file or other opaque block are not interpreted separately.
                                     # User-Agents starting with "antigravity" skip user text mapping and wrapping.
       # sensitive-words:              # optional: words to obfuscate with combining grapheme joiners (U+034F) in system instructions
       #   - "API"
