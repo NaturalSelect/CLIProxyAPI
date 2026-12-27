@@ -2298,11 +2298,7 @@ func generateStableSessionIDFromContentsForAuth(contents ojson.Result, authID st
 		if content.Get("role").String() != "user" {
 			return true
 		}
-		text := ""
-		content.Get("parts").ForEach(func(_, part ojson.Result) bool {
-			text = helps.UnwrapAntigravityUserRequest(part.Get("text").String())
-			return text == ""
-		})
+		text := helps.AntigravitySessionText(content.Get("parts"))
 		if text == "" {
 			return true
 		}

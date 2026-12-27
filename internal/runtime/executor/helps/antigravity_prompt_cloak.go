@@ -38,18 +38,23 @@ func PrepareAntigravityPromptCloak(contents ojson.Result) (*AntigravityPromptClo
 			continue
 		}
 		parts := turn.Get("parts").Array()
+		assembly := antigravityTurnAssembly{out: make([]strings.Builder, len(parts))}
 		fields := make([]string, len(parts))
 		for i, part := range parts {
+			if part.Get("functionResponse").Exists() || part.Get("function_response").Exists() {
+				assembly.flush()
+				continue
+			}
 			if text := part.Get("text"); text.Type == ojson.String {
 				fields[i] = text.String()
+				if err := assembly.addField(i, fields[i]); err != nil {
+					return nil, err
+				}
 			}
 		}
-		mapped, err := mapAntigravityPromptTurn(fields)
-		if err != nil {
-			return nil, err
-		}
-		for i := range mapped {
-			if text := mapped[i].String(); text != fields[i] {
+		assembly.flush()
+		for i, original := range fields {
+			if text := assembly.out[i].String(); text != original {
 				path := "request.contents." + strconv.Itoa(idx) + ".parts." + strconv.Itoa(i) + ".text"
 				cloak.edits = append(cloak.edits, antigravityPromptEdit{path, text})
 			}
@@ -108,6 +113,38 @@ func IsAntigravityClientUserAgent(userAgent string) bool {
 	return len(value) >= len(prefix) && strings.EqualFold(value[:len(prefix)], prefix)
 }
 
+// NOTE: Hash the first substantive text part as before, but finish split context blocks before stripping them.
+func AntigravitySessionText(parts ojson.Result) string {
+	var pending strings.Builder
+	var closing, request string
+	parts.ForEach(func(_, part ojson.Result) bool {
+		text := part.Get("text").String()
+		if closing != "" {
+			pending.WriteString(text)
+			if !strings.Contains(text, closing) {
+				return true
+			}
+			text = pending.String()
+			pending.Reset()
+			closing = ""
+		}
+		for _, tag := range []string{"ADDITIONAL_METADATA", "USER_SETTINGS_CHANGE"} {
+			end := "\n</" + tag + ">"
+			if strings.Contains(text, "<"+tag+">\n") && !strings.HasSuffix(text, end) && len(readAntigravityPromptElements(text+end)) > 0 {
+				closing = end
+				pending.WriteString(text)
+				return true
+			}
+		}
+		request = UnwrapAntigravityUserRequest(text)
+		return request == ""
+	})
+	if pending.Len() != 0 {
+		return UnwrapAntigravityUserRequest(pending.String())
+	}
+	return request
+}
+
 func UnwrapAntigravityUserRequest(text string) string {
 	if !strings.Contains(text, "<") {
 		return text
@@ -134,7 +171,11 @@ func UnwrapAntigravityUserRequest(text string) string {
 	var out strings.Builder
 	pos := 0
 	for _, element := range elements {
-		out.WriteString(text[pos:element.start])
+		gap := text[pos:element.start]
+		if gap == "\n" && (element.name == "ADDITIONAL_METADATA" || element.name == "USER_SETTINGS_CHANGE") {
+			gap = ""
+		}
+		out.WriteString(gap)
 		switch element.name {
 		case "system-reminder", "EPHEMERAL_MESSAGE", "ADDITIONAL_METADATA", "USER_SETTINGS_CHANGE", "SYSTEM_MESSAGE":
 		case "USER_REQUEST":

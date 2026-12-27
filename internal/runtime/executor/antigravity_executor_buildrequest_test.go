@@ -222,6 +222,10 @@ func TestGenerateStableSessionIDSkipsMappedMetadata(t *testing.T) {
 	for _, payload := range []string{
 		`{"request":{"contents":[{"role":"user","parts":[{"text":"<ADDITIONAL_METADATA><cwd>/tmp</cwd></ADDITIONAL_METADATA>\n<ADDITIONAL_METADATA><file/></ADDITIONAL_METADATA>"},{"text":"<USER_REQUEST>hello</USER_REQUEST>"}]}]}}`,
 		`{"request":{"contents":[{"role":"user","parts":[{"text":"<SYSTEM_MESSAGE>ready</SYSTEM_MESSAGE><USER_REQUEST>hello</USER_REQUEST><USER_SETTINGS_CHANGE>new model</USER_SETTINGS_CHANGE>"}]}]}}`,
+		`{"request":{"contents":[{"role":"user","parts":[{"text":"<USER_REQUEST>\nhello\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n<file/>\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nmodel B\n</USER_SETTINGS_CHANGE>"}]}]}}`,
+		`{"request":{"contents":[{"role":"user","parts":[{"text":"<USER_REQUEST>\nhello\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n<cwd>/work</cwd>"},{"text":"\n<file/>\n</ADDITIONAL_METADATA>"}]}]}}`,
+		`{"request":{"contents":[{"role":"user","parts":[{"text":"<EPHEMERAL_MESSAGE>example <ADDITIONAL_METADATA>\n</EPHEMERAL_MESSAGE>"},{"text":"hello"}]}]}}`,
+		`{"request":{"contents":[{"role":"user","parts":[{"text":"<USER_REQUEST>\n\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n<cwd>/work</cwd>"},{"inlineData":{"data":"AA=="}},{"text":"\n<file/>\n</ADDITIONAL_METADATA>"}]},{"role":"user","parts":[{"text":"hello"}]}]}}`,
 	} {
 		if got := generateStableSessionID([]byte(payload)); got != plain {
 			t.Fatalf("session with metadata = %q, want %q", got, plain)

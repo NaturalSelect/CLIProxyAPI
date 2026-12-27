@@ -74,42 +74,6 @@ func readAntigravityPromptElements(text string) []*antigravityPromptElement {
 	}
 }
 
-// NOTE: Parse fields separately, but let ordinary text share an envelope across media parts.
-func mapAntigravityPromptTurn(fields []string) ([]strings.Builder, error) {
-	out := make([]strings.Builder, len(fields))
-	var lastPlain *strings.Builder
-	closeRequest := func() {
-		if lastPlain != nil {
-			lastPlain.WriteString(antigravityUserRequestClose)
-			lastPlain = nil
-		}
-	}
-	for i, text := range fields {
-		writePlain := func(run string) {
-			if strings.TrimSpace(run) != "" {
-				if lastPlain == nil {
-					out[i].WriteString(antigravityUserRequestOpen)
-				}
-				lastPlain = &out[i]
-			}
-			out[i].WriteString(run)
-		}
-		pos := 0
-		elements := readAntigravityPromptElements(text)
-		for j, element := range elements {
-			writePlain(text[pos:element.start])
-			closeRequest()
-			if err := antigravityPromptXPathMappings.writeMapped(&out[i], text, "/raw", elements, j); err != nil {
-				return nil, err
-			}
-			pos = element.end
-		}
-		writePlain(text[pos:])
-	}
-	closeRequest()
-	return out, nil
-}
-
 func (element *antigravityPromptElement) attribute(name string) string {
 	for _, attr := range element.attrs {
 		if attr.Name == (xml.Name{Local: name}) {
@@ -159,38 +123,58 @@ func (rules antigravityPromptRules) match(text, parent string, elements []*antig
 	return rule, ok
 }
 
-func (rules antigravityPromptRules) writeMapped(out *strings.Builder, text, parent string, siblings []*antigravityPromptElement, index int) error {
-	element := siblings[index]
+func (rules antigravityPromptRules) lookup(text, parent string, siblings []*antigravityPromptElement, index int) (antigravityPromptRule, error) {
 	rule, ok := rules.match(text, parent, siblings, index)
 	if !ok {
-		return fmt.Errorf("Antigravity prompt-cloak: no mapping for XML tag <%s> at %s/%s", element.name, parent, element.name)
+		name := siblings[index].name
+		return rule, fmt.Errorf("Antigravity prompt-cloak: no mapping for XML tag <%s> at %s/%s", name, parent, name)
 	}
+	return rule, nil
+}
+
+func (rule antigravityPromptRule) writeMapped(out *strings.Builder, text, parent string, element *antigravityPromptElement) error {
 	if rule.wrap != "" {
 		out.WriteString("<" + rule.wrap + ">")
 	}
-	pos := element.start
+	start := element.start
 	if rule.rename != "" {
 		out.WriteString("<" + rule.rename)
-		pos += 1 + len(element.name)
+		start += 1 + len(element.name)
 	}
+	out.WriteString(text[start:element.openEnd])
+	if element.closeStart != element.end {
+		if err := rule.writeBody(out, text, parent, element); err != nil {
+			return err
+		}
+		start = element.closeStart
+		if rule.rename != "" {
+			out.WriteString("</" + rule.rename)
+			start += 2 + len(element.name)
+		}
+		out.WriteString(text[start:element.end])
+	}
+	if rule.wrap != "" {
+		out.WriteString("</" + rule.wrap + ">")
+	}
+	return nil
+}
+
+func (rule antigravityPromptRule) writeBody(out *strings.Builder, text, parent string, element *antigravityPromptElement) error {
+	pos := element.openEnd
 	if !rule.opaque && len(element.children) > 0 {
 		path := parent + "/" + element.name
 		for i, child := range element.children {
 			out.WriteString(text[pos:child.start])
-			if err := rule.children.writeMapped(out, text, path, element.children, i); err != nil {
+			childRule, err := rule.children.lookup(text, path, element.children, i)
+			if err != nil {
+				return err
+			}
+			if err := childRule.writeMapped(out, text, path, child); err != nil {
 				return err
 			}
 			pos = child.end
 		}
 	}
-	if rule.rename != "" && element.closeStart != element.end {
-		out.WriteString(text[pos:element.closeStart])
-		out.WriteString("</" + rule.rename)
-		pos = element.closeStart + 2 + len(element.name)
-	}
-	out.WriteString(text[pos:element.end])
-	if rule.wrap != "" {
-		out.WriteString("</" + rule.wrap + ">")
-	}
+	out.WriteString(text[pos:element.closeStart])
 	return nil
 }
