@@ -233,6 +233,34 @@ func TestGenerateStableSessionIDSkipsMappedMetadata(t *testing.T) {
 	}
 }
 
+func TestGenerateStableSessionIDSkipsACPIntro(t *testing.T) {
+	t.Parallel()
+
+	executor := NewAntigravityExecutor(&config.Config{Antigravity: config.AntigravityConfig{PromptCloak: true}})
+	for _, tc := range []struct{ name, prompt, input, want string }{
+		{"no prompt", "", "hello", "hello"},
+		{"agent", "Use <rules>these</rules>", "hello", "hello"},
+		{"literal agent", "Use <tag> & <ADDITIONAL_METADATA>\n", "hello", "hello"},
+		{"other user", "Use <tag> & <ADDITIONAL_METADATA>\n", "goodbye", "goodbye"},
+		{"inline notice", "Rules", "<system-reminder>ctx</system-reminder><user_query>hello</user_query>", "hello"},
+		{"review", "Rules", "Review\n<USER_REQUEST>hello</USER_REQUEST>", "Review\nhello"},
+		{"similar wording", "", "This message comes from ACP, please check it", "This message comes from ACP, please check it"},
+		{"same wording", "Rules", "This message comes from ACP", "This message comes from ACP"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := ojson.NewDocString(`{"request":{"contents":[{"role":"user","parts":[{"text":""}]}]}}`)
+			if tc.prompt != "" {
+				_ = doc.Set("request.systemInstruction", tc.prompt)
+			}
+			_ = doc.Set("request.contents.0.parts.0.text", tc.input)
+			cloaked := executor.cloakSystemInstruction(t, doc.Bytes(), nil)
+			if got, want := generateStableSessionID(cloaked), helps.HashAntigravitySessionID([]byte(tc.want)); got != want {
+				t.Fatalf("session ID = %q, want %q for %q", got, want, tc.want)
+			}
+		})
+	}
+}
+
 func TestGenerateStableSessionIDSkipsSystemReminderParts(t *testing.T) {
 	t.Parallel()
 

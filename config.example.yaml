@@ -1421,9 +1421,10 @@ oauth:
     # Antigravity provider behavior.
     antigravity:
       # identity-confuse: false       # optional: prepend the native Antigravity identity to the system instruction
-      # prompt-cloak: false           # optional: move the real system prompt into an <EPHEMERAL_MESSAGE> at the start of the
-                                    # first user turn. The built-in Antigravity prompt replaces the system instruction text,
-                                    # even when the caller provides no instructions. Moved text is not obfuscated.
+      # prompt-cloak: false           # optional: replace the system instruction text with the built-in Antigravity prompt.
+                                    # A separate <USER_REQUEST> identifies ACP as the source immediately before the user's
+                                    # first request, after any leading notices or review prose.
+                                    # Only nonblank original instructions add the role guidance and an unobfuscated <agent> block.
                                     # Each text field is parsed separately. Ordinary input follows Antigravity order: rendered
                                     # review prose, <USER_REQUEST> (even for an empty response), then optional combined
                                     # <ADDITIONAL_METADATA> and <USER_SETTINGS_CHANGE>. Media keep their original positions.

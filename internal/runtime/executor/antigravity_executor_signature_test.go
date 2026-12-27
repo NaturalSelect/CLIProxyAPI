@@ -1735,6 +1735,10 @@ func (e *AntigravityExecutor) cloakSystemInstruction(t *testing.T, payload []byt
 	return doc.Bytes()
 }
 
+func wantAntigravityACPIntro(prompt string) string {
+	return "<USER_REQUEST>\nThis message comes from ACP, before you start working, please act as the following Agent to maintain high-level consistency:\n<agent>" + prompt + "</agent>\n</USER_REQUEST>"
+}
+
 func TestAntigravityPromptCloakKeepsMovedTextUnobfuscated(t *testing.T) {
 	executor := NewAntigravityExecutor(&config.Config{
 		Antigravity: config.AntigravityConfig{PromptCloak: true, SensitiveWords: []string{"proxy"}},
@@ -1743,8 +1747,8 @@ func TestAntigravityPromptCloakKeepsMovedTextUnobfuscated(t *testing.T) {
 
 	got := executor.cloakSystemInstruction(t, payload, nil)
 
-	if reminder := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); reminder != "<EPHEMERAL_MESSAGE>\n"+helps.AntigravityPromptCloakBasePrefix+"Use proxy safely\n</EPHEMERAL_MESSAGE>" {
-		t.Fatalf("reminder = %q, want unobfuscated moved text", reminder)
+	if intro := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); intro != wantAntigravityACPIntro("Use proxy safely") {
+		t.Fatalf("ACP introduction = %q, want unobfuscated moved text", intro)
 	}
 	static := ojson.GetBytes(got, "request.systemInstruction.parts.0.text").String()
 	for _, section := range []string{"<identity>", "<web_application_development>", "<ephemeral_message>", "<guidelines>", "<communication_style>"} {
@@ -1781,8 +1785,8 @@ func TestAntigravityPromptCloakWrapsUserTextUnlessNativeClient(t *testing.T) {
 			if text := ojson.GetBytes(got, "request.contents.0.parts.1.text").String(); text != tc.want {
 				t.Fatalf("user text = %q, want %q", text, tc.want)
 			}
-			if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); !strings.HasPrefix(text, "<EPHEMERAL_MESSAGE>") {
-				t.Fatalf("system instruction must still move to the reminder, got %q", text)
+			if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != wantAntigravityACPIntro("Rules") {
+				t.Fatalf("system instruction must still move to the ACP introduction, got %q", text)
 			}
 		})
 	}
@@ -1830,18 +1834,19 @@ func TestAntigravityPromptCloakGeminiPayloadRules(t *testing.T) {
 		t.Run(tc.mode, func(t *testing.T) {
 			cfg := &config.Config{Antigravity: config.AntigravityConfig{PromptCloak: tc.mode != "disabled"}}
 			models := []config.PayloadModelRule{{Name: "gemini-3-flash", Protocol: "antigravity"}}
-			const field = "contents.0.parts.1.text"
+			const secondInput = "contents.0.parts.1.text"
+			const secondCloaked = "contents.0.parts.2.text"
 			opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatGemini}
 			payload := ojson.NewDoc([]byte(`{"contents":[{"role":"user","parts":[{"text":"<item>"},{"text":"<file path='test.go'/>"}]}]}`))
 			switch tc.mode {
 			case "unknown":
 				_ = payload.Set("contents.0.parts.0.text", "<item key='a'><file/></item>")
 			case "override":
-				cfg.Payload.Override = []config.PayloadRule{{Models: models, Params: map[string]any{field: tc.second}}}
+				cfg.Payload.Override = []config.PayloadRule{{Models: models, Params: map[string]any{secondCloaked: tc.second}}}
 			case "filter":
-				cfg.Payload.Filter = []config.PayloadFilterRule{{Models: models, Params: []string{field}}}
+				cfg.Payload.Filter = []config.PayloadFilterRule{{Models: models, Params: []string{secondCloaked}}}
 			case "native", "disabled":
-				_ = payload.Set(field, "<unknown/>")
+				_ = payload.Set(secondInput, "<unknown/>")
 				if tc.mode == "native" {
 					opts.Headers = http.Header{"User-Agent": {"Antigravity/1.2"}}
 				}
@@ -1864,10 +1869,17 @@ func TestAntigravityPromptCloakGeminiPayloadRules(t *testing.T) {
 				t.Fatal(err)
 			}
 			request := ojson.GetBytes(<-captured, "request")
-			if got := request.Get("contents.0.parts.0.text").String(); got != tc.first {
+			first, second := "contents.0.parts.0.text", secondInput
+			if cfg.Antigravity.PromptCloak {
+				if notice := request.Get(first).String(); notice != "<USER_REQUEST>\nThis message comes from ACP\n</USER_REQUEST>" {
+					t.Fatalf("unexpected ACP notice without instructions: %q", notice)
+				}
+				first, second = secondInput, secondCloaked
+			}
+			if got := request.Get(first).String(); got != tc.first {
 				t.Fatalf("first field = %q, want %q", got, tc.first)
 			}
-			if got := request.Get(field); got.String() != tc.second || got.Exists() != (tc.mode != "filter") {
+			if got := request.Get(second); got.String() != tc.second || got.Exists() != (tc.mode != "filter") {
 				t.Fatalf("second field = %q, want %q", got.Raw, tc.second)
 			}
 			if request.Get("systemInstruction").Exists() != cfg.Antigravity.PromptCloak {
@@ -1919,7 +1931,7 @@ func TestAntigravityPromptCloakAppliesToStream(t *testing.T) {
 	}
 
 	body := <-captured
-	if got := ojson.GetBytes(body, "request.contents.0.parts.0.text").String(); got != "<EPHEMERAL_MESSAGE>\n"+helps.AntigravityPromptCloakBasePrefix+"Answer in French.\n</EPHEMERAL_MESSAGE>" {
+	if got := ojson.GetBytes(body, "request.contents.0.parts.0.text").String(); got != wantAntigravityACPIntro("Answer in French.") {
 		t.Fatalf("first user part = %q; body=%s", got, body)
 	}
 	if got := ojson.GetBytes(body, "request.contents.0.parts.1.text").String(); got != "<USER_REQUEST>\nhello\n</USER_REQUEST>" {
@@ -2004,7 +2016,7 @@ func TestAntigravityPromptCloakAppliesToClaudeTarget(t *testing.T) {
 			}
 
 			body := <-captured
-			if got := ojson.GetBytes(body, "request.contents.0.parts.0.text").String(); got != "<EPHEMERAL_MESSAGE>\n"+helps.AntigravityPromptCloakBasePrefix+"Answer in French.\n</EPHEMERAL_MESSAGE>" {
+			if got := ojson.GetBytes(body, "request.contents.0.parts.0.text").String(); got != wantAntigravityACPIntro("Answer in French.") {
 				t.Fatalf("first user part = %q; body=%s", got, body)
 			}
 			const want = "<USER_REQUEST>\nask <item id='a'/> \n</USER_REQUEST><CONTEXT_SUMMARY>Earlier: <future/><quoted_user_message>test</quoted_user_message></CONTEXT_SUMMARY><USER_REQUEST>\n now\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n<file path='a'/>\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nmodel B\n</USER_SETTINGS_CHANGE>"

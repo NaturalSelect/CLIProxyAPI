@@ -8,6 +8,11 @@ import (
 )
 
 const wrappedHello = "<USER_REQUEST>\nhello\n</USER_REQUEST>"
+const acpOnlyIntro = "<USER_REQUEST>\nThis message comes from ACP\n</USER_REQUEST>"
+
+func wantACPAgentIntro(prompt string) string {
+	return "<USER_REQUEST>\nThis message comes from ACP, before you start working, please act as the following Agent to maintain high-level consistency:\n<agent>" + prompt + "</agent>\n</USER_REQUEST>"
+}
 
 func cloakedAntigravityPayload(t *testing.T, payload []byte, wrapUserRequests bool) []byte {
 	t.Helper()
@@ -25,21 +30,21 @@ func cloakedAntigravityPayload(t *testing.T, payload []byte, wrapUserRequests bo
 }
 
 func TestApplyAntigravityPromptCloak_MovesTextParts(t *testing.T) {
-	payload := []byte(`{"request":{"systemInstruction":{"role":"user","parts":[{"text":"A"},{"text":"B"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
+	payload := []byte(`{"request":{"systemInstruction":{"role":"user","parts":[{"text":"A"},{"text":"  \n"},{"text":"<rules>B & C</rules>\n"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
 
 	got := cloakedAntigravityPayload(t, payload, true)
 
 	if n := len(ojson.GetBytes(got, "request.systemInstruction.parts").Array()); n != 1 {
 		t.Fatalf("systemInstruction parts = %d, want 1", n)
 	}
-	if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != "<EPHEMERAL_MESSAGE>\n"+AntigravityPromptCloakBasePrefix+"A\n\nB\n</EPHEMERAL_MESSAGE>" {
-		t.Fatalf("reminder text = %q", text)
+	if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != wantACPAgentIntro("A\n\n<rules>B & C</rules>\n") {
+		t.Fatalf("ACP introduction = %q", text)
 	}
 	if text := ojson.GetBytes(got, "request.contents.0.parts.1.text").String(); text != wrappedHello {
 		t.Fatalf("user text = %q, want %q", text, wrappedHello)
 	}
-	if !strings.Contains(string(got), "<EPHEMERAL_MESSAGE>") || strings.Contains(string(got), `\u003c`) {
-		t.Fatalf("payload must keep literal reminder tags: %s", got)
+	if !strings.Contains(string(got), "<agent>") || strings.Contains(string(got), `\u003c`) {
+		t.Fatalf("payload must keep literal agent tags: %s", got)
 	}
 }
 
@@ -48,8 +53,8 @@ func TestApplyAntigravityPromptCloak_StringInstruction(t *testing.T) {
 
 	got := cloakedAntigravityPayload(t, payload, true)
 
-	if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != "<EPHEMERAL_MESSAGE>\n"+AntigravityPromptCloakBasePrefix+"Be brief\n</EPHEMERAL_MESSAGE>" {
-		t.Fatalf("reminder text = %q", text)
+	if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != wantACPAgentIntro("Be brief") {
+		t.Fatalf("ACP introduction = %q", text)
 	}
 }
 
@@ -61,8 +66,8 @@ func TestApplyAntigravityPromptCloak_SnakeCaseInstruction(t *testing.T) {
 	if ojson.GetBytes(got, "request.system_instruction").Exists() {
 		t.Fatalf("system_instruction should be removed: %s", got)
 	}
-	if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != "<EPHEMERAL_MESSAGE>\n"+AntigravityPromptCloakBasePrefix+"Be brief\n</EPHEMERAL_MESSAGE>" {
-		t.Fatalf("reminder text = %q", text)
+	if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != wantACPAgentIntro("Be brief") {
+		t.Fatalf("ACP introduction = %q", text)
 	}
 }
 
@@ -74,8 +79,8 @@ func TestApplyAntigravityPromptCloak_SkipsLeadingModelTurn(t *testing.T) {
 	if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != "hi" {
 		t.Fatalf("model turn changed: %q", text)
 	}
-	if text := ojson.GetBytes(got, "request.contents.1.parts.0.text").String(); text != "<EPHEMERAL_MESSAGE>\n"+AntigravityPromptCloakBasePrefix+"Rules\n</EPHEMERAL_MESSAGE>" {
-		t.Fatalf("reminder text = %q", text)
+	if text := ojson.GetBytes(got, "request.contents.1.parts.0.text").String(); text != wantACPAgentIntro("Rules") {
+		t.Fatalf("ACP introduction = %q", text)
 	}
 	if text := ojson.GetBytes(got, "request.contents.1.parts.1.text").String(); text != wrappedHello {
 		t.Fatalf("user text = %q, want %q", text, wrappedHello)
@@ -90,11 +95,69 @@ func TestApplyAntigravityPromptCloak_PlacesAfterFunctionResponses(t *testing.T) 
 	if !ojson.GetBytes(got, "request.contents.0.parts.0.functionResponse").Exists() {
 		t.Fatalf("functionResponse must stay first: %s", got)
 	}
-	if text := ojson.GetBytes(got, "request.contents.0.parts.1.text").String(); text != "<EPHEMERAL_MESSAGE>\n"+AntigravityPromptCloakBasePrefix+"Rules\n</EPHEMERAL_MESSAGE>" {
-		t.Fatalf("reminder text = %q", text)
+	if text := ojson.GetBytes(got, "request.contents.0.parts.1.text").String(); text != wantACPAgentIntro("Rules") {
+		t.Fatalf("ACP introduction = %q", text)
 	}
 	if text := ojson.GetBytes(got, "request.contents.0.parts.2.text").String(); text != wrappedHello {
 		t.Fatalf("user text = %q, want %q", text, wrappedHello)
+	}
+}
+
+func TestAntigravityPromptCloakGroupsACPWithRequest(t *testing.T) {
+	payload := []byte(`{"request":{"systemInstruction":"Use <tag>","contents":[{"role":"user","parts":[
+		{"function_response":{"name":"a","response":{}}},
+		{"text":"<system-reminder><USER_REQUEST>quoted</USER_REQUEST></system-reminder>"},
+		{"inlineData":{"data":"AA=="}},
+		{"text":"Review notes\n<USER_REQUEST>\nhello\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\ncontext\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nmodel\n</USER_SETTINGS_CHANGE>","sideChannel":"keep"}
+	]}]}}`)
+	for _, wrap := range []bool{true, false} {
+		got := cloakedAntigravityPayload(t, payload, wrap)
+		parts := ojson.GetBytes(got, "request.contents.0.parts").Array()
+		if len(parts) != 6 {
+			t.Fatalf("wrap=%v: unexpected parts: %s", wrap, ojson.GetBytes(got, "request.contents.0.parts"))
+		}
+		for i, original := range ojson.GetBytes(payload, "request.contents.0.parts").Array()[:3] {
+			if parts[i].Raw != original.Raw {
+				t.Fatalf("wrap=%v: leading part %d changed: %s", wrap, i, parts[i].Raw)
+			}
+		}
+		if parts[3].Get("text").String() != "Review notes\n" || parts[4].Get("text").String() != wantACPAgentIntro("Use <tag>") {
+			t.Fatalf("wrap=%v: expected review then ACP introduction: %s", wrap, ojson.GetBytes(got, "request.contents.0.parts"))
+		}
+		const want = wrappedHello + "\n<ADDITIONAL_METADATA>\ncontext\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nmodel\n</USER_SETTINGS_CHANGE>"
+		if parts[5].Get("text").String() != want || parts[5].Get("sideChannel").String() != "keep" {
+			t.Fatalf("wrap=%v: wrong user request after ACP: %s", wrap, parts[5].Raw)
+		}
+	}
+}
+
+func TestAntigravityPromptCloakACPBeforeRequestWithSplitMetadata(t *testing.T) {
+	payload := []byte(`{"request":{"contents":[{"role":"user","parts":[
+		{"text":"<system_reminder>ready</system_reminder><user_query>hello</user_query><file/>"},
+		{"text":"<file/>"}
+	]}]}}`)
+	got := cloakedAntigravityPayload(t, payload, true)
+	parts := ojson.GetBytes(got, "request.contents.0.parts")
+	for path, want := range map[string]string{
+		"0.text": "<EPHEMERAL_MESSAGE>ready</EPHEMERAL_MESSAGE>",
+		"1.text": acpOnlyIntro,
+		"2.text": wrappedHello + "\n<ADDITIONAL_METADATA>\n<file/>",
+		"3.text": "\n<file/>\n</ADDITIONAL_METADATA>",
+	} {
+		if text := parts.Get(path).String(); text != want {
+			t.Errorf("%s = %q, want %q", path, text, want)
+		}
+	}
+	if text := AntigravitySessionText(parts); text != "hello" {
+		t.Errorf("session text = %q, want hello", text)
+	}
+}
+
+func TestApplyAntigravityPromptCloak_OnlyFunctionResponses(t *testing.T) {
+	payload := []byte(`{"request":{"contents":[{"role":"user","parts":[{"functionResponse":{}},{"function_response":{}}]}]}}`)
+	got := cloakedAntigravityPayload(t, payload, true)
+	if text := ojson.GetBytes(got, "request.contents.0.parts.2.text").String(); text != acpOnlyIntro {
+		t.Fatalf("expected ACP after both function responses, got %q", text)
 	}
 }
 
@@ -106,8 +169,8 @@ func TestApplyAntigravityPromptCloak_NoUserTurn(t *testing.T) {
 	if role := ojson.GetBytes(got, "request.contents.0.role").String(); role != "user" {
 		t.Fatalf("contents.0.role = %q, want user", role)
 	}
-	if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != "<EPHEMERAL_MESSAGE>\n"+AntigravityPromptCloakBasePrefix+"Rules\n</EPHEMERAL_MESSAGE>" {
-		t.Fatalf("reminder text = %q", text)
+	if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != wantACPAgentIntro("Rules") {
+		t.Fatalf("ACP introduction = %q", text)
 	}
 	if text := ojson.GetBytes(got, "request.contents.1.parts.0.text").String(); text != "hi" {
 		t.Fatalf("model turn text = %q, want hi", text)
@@ -119,8 +182,8 @@ func TestApplyAntigravityPromptCloak_NoContents(t *testing.T) {
 
 	got := cloakedAntigravityPayload(t, payload, true)
 
-	if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != "<EPHEMERAL_MESSAGE>\n"+AntigravityPromptCloakBasePrefix+"Rules\n</EPHEMERAL_MESSAGE>" {
-		t.Fatalf("reminder text = %q", text)
+	if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != wantACPAgentIntro("Rules") {
+		t.Fatalf("ACP introduction = %q", text)
 	}
 }
 
@@ -129,10 +192,13 @@ func TestApplyAntigravityPromptCloak_NoSystemInstruction(t *testing.T) {
 
 	got := cloakedAntigravityPayload(t, payload, true)
 
-	if n := len(ojson.GetBytes(got, "request.contents.0.parts").Array()); n != 1 {
-		t.Fatalf("contents parts = %d, want 1", n)
+	if n := len(ojson.GetBytes(got, "request.contents.0.parts").Array()); n != 2 {
+		t.Fatalf("contents parts = %d, want 2", n)
 	}
-	if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != wrappedHello {
+	if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != acpOnlyIntro {
+		t.Fatalf("ACP introduction without a system prompt = %q", text)
+	}
+	if text := ojson.GetBytes(got, "request.contents.0.parts.1.text").String(); text != wrappedHello {
 		t.Fatalf("user text = %q, want %q", text, wrappedHello)
 	}
 }
@@ -174,8 +240,14 @@ func TestApplyAntigravityPromptCloak_LeavesNonUserTextUnwrapped(t *testing.T) {
 
 	got := cloakedAntigravityPayload(t, payload, true)
 
-	if gotContents, wantContents := ojson.GetBytes(got, "request.contents").Raw, ojson.GetBytes(payload, "request.contents").Raw; gotContents != wantContents {
-		t.Fatalf("contents changed:\n got %s\nwant %s", gotContents, wantContents)
+	parts := ojson.GetBytes(got, "request.contents.1.parts")
+	if parts.Get("3.text").String() != acpOnlyIntro || parts.Get("4.text").String() != "<USER_REQUEST>\nnative\n</USER_REQUEST>" {
+		t.Fatalf("ACP introduction should follow the notices and precede the request: %s", parts)
+	}
+	for _, path := range []string{"request.contents.0", "request.contents.1.parts.0", "request.contents.1.parts.1", "request.contents.1.parts.2", "request.contents.2"} {
+		if actual, want := ojson.GetBytes(got, path).Raw, ojson.GetBytes(payload, path).Raw; actual != want {
+			t.Fatalf("%s changed:\n got %s\nwant %s", path, actual, want)
+		}
 	}
 }
 
@@ -184,7 +256,7 @@ func TestApplyAntigravityPromptCloak_UserRequestKeepsLiteralCharacters(t *testin
 
 	got := cloakedAntigravityPayload(t, payload, true)
 
-	if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != "<USER_REQUEST>\na < b && \"c\"\n</USER_REQUEST>" {
+	if text := ojson.GetBytes(got, "request.contents.0.parts.1.text").String(); text != "<USER_REQUEST>\na < b && \"c\"\n</USER_REQUEST>" {
 		t.Fatalf("user text = %q", text)
 	}
 	if strings.Contains(string(got), `\u003c`) || strings.Contains(string(got), `\u0026`) {
@@ -197,12 +269,13 @@ func TestAntigravityPromptCloakIndependentFields(t *testing.T) {
 	got := cloakedAntigravityPayload(t, payload, true)
 	parts := ojson.GetBytes(got, "request.contents.1.parts")
 	for path, want := range map[string]string{
-		"0.text":                           "<USER_REQUEST>\n<file>",
-		"1.inlineData.data":                "AA==",
-		"2.text":                           "</file>\n</USER_REQUEST>",
-		"3.text":                           "\n<ADDITIONAL_METADATA>\n<file/>\n</ADDITIONAL_METADATA>",
-		"4.functionResponse.response.text": "<item/>",
-		"5.text":                           "<USER_REQUEST>\nlast\n</USER_REQUEST>",
+		"0.text":                           acpOnlyIntro,
+		"1.text":                           "<USER_REQUEST>\n<file>",
+		"2.inlineData.data":                "AA==",
+		"3.text":                           "</file>\n</USER_REQUEST>",
+		"4.text":                           "\n<ADDITIONAL_METADATA>\n<file/>\n</ADDITIONAL_METADATA>",
+		"5.functionResponse.response.text": "<item/>",
+		"6.text":                           "<USER_REQUEST>\nlast\n</USER_REQUEST>",
 	} {
 		if text := parts.Get(path).String(); text != want {
 			t.Errorf("%s = %q, want %q", path, text, want)
@@ -261,9 +334,10 @@ func TestAntigravityPromptCloakTurnOrderAcrossParts(t *testing.T) {
 	]}}`)
 	got := cloakedAntigravityPayload(t, payload, true)
 	parts := ojson.GetBytes(got, "request.contents.0.parts").Array()
-	if len(parts) != 8 {
-		t.Fatalf("changed part count: %d", len(parts))
+	if len(parts) != 9 || parts[0].Get("text").String() != acpOnlyIntro {
+		t.Fatalf("expected an ACP notice before the original parts, got %s", ojson.GetBytes(got, "request.contents.0.parts"))
 	}
+	parts = parts[1:]
 	for _, i := range []int{1, 3, 6} {
 		if parts[i].Raw != ojson.GetBytes(payload, "request.contents.0.parts").Array()[i].Raw {
 			t.Fatalf("changed non-text part %d: %s", i, parts[i].Raw)
@@ -295,9 +369,10 @@ func TestAntigravityPromptCloakStagesUnmappedXML(t *testing.T) {
 	cloak.Apply(doc)
 	for path, want := range map[string]string{
 		"0.parts.0.text":            "<CONTEXT_SUMMARY/>",
-		"1.parts.0.text":            "<USER_REQUEST>\nfirst",
-		"1.parts.1.inlineData.data": "AA==",
-		"1.parts.2.text":            "<item/>\n</USER_REQUEST>",
+		"1.parts.0.text":            acpOnlyIntro,
+		"1.parts.1.text":            "<USER_REQUEST>\nfirst",
+		"1.parts.2.inlineData.data": "AA==",
+		"1.parts.3.text":            "<item/>\n</USER_REQUEST>",
 	} {
 		if got := doc.Get("request.contents." + path).String(); got != want {
 			t.Errorf("%s = %q, want %q", path, got, want)
@@ -486,6 +561,20 @@ func TestAntigravityPromptCloakUnmappedSiblingsAndChildren(t *testing.T) {
 	}
 }
 
+func TestAntigravitySessionTextKeepsACPRequests(t *testing.T) {
+	for _, body := range []string{
+		"This message comes from ACP, please explain",
+		"This message comes from ACP\n<agent>user text</agent>",
+		"This message comes from ACP, before you start working, please act as the following Agent to maintain high-level consistency:\n<agent>not closed",
+	} {
+		text := "<USER_REQUEST>\n" + body + "\n</USER_REQUEST>"
+		parts := ojson.Parse("[" + marshalAntigravityTextPart(text) + "]")
+		if got := AntigravitySessionText(parts); got != body {
+			t.Errorf("session text = %q, want %q", got, body)
+		}
+	}
+}
+
 func TestUnwrapAntigravityUserRequest(t *testing.T) {
 	cases := map[string]string{
 		"<USER_REQUEST>\nhello\n</USER_REQUEST>": "hello",
@@ -498,7 +587,7 @@ func TestUnwrapAntigravityUserRequest(t *testing.T) {
 		"<USER_REQUEST>\na\n</USER_REQUEST><CONTEXT_SUMMARY>b</CONTEXT_SUMMARY><USER_REQUEST>\nc\n</USER_REQUEST>": "a<CONTEXT_SUMMARY>b</CONTEXT_SUMMARY>c",
 		`<ADDITIONAL_METADATA><SKILL>test</SKILL></ADDITIONAL_METADATA><USER_REQUEST>hello</USER_REQUEST>`:         "hello",
 		`before<system-reminder><other/></system-reminder>after<EPHEMERAL_MESSAGE>rules</EPHEMERAL_MESSAGE>`:       "beforeafter",
-		antigravityEphemeralMessageText("Use <tag>"):                                                               "",
+		"<EPHEMERAL_MESSAGE>\nUse <tag>\n</EPHEMERAL_MESSAGE>":                                                     "",
 	}
 	for in, want := range cases {
 		if got := UnwrapAntigravityUserRequest(in); got != want {
@@ -512,8 +601,8 @@ func TestApplyAntigravityPromptCloak_SkipsWrappingWhenDisabled(t *testing.T) {
 
 	got := cloakedAntigravityPayload(t, payload, false)
 
-	if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != "<EPHEMERAL_MESSAGE>\n"+AntigravityPromptCloakBasePrefix+"Rules\n</EPHEMERAL_MESSAGE>" {
-		t.Fatalf("reminder text = %q", text)
+	if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != wantACPAgentIntro("Rules") {
+		t.Fatalf("ACP introduction = %q", text)
 	}
 	if text := ojson.GetBytes(got, "request.contents.0.parts.1.text").String(); text != "hello" {
 		t.Fatalf("user text = %q, want it untouched", text)
@@ -539,11 +628,14 @@ func TestIsAntigravityClientUserAgent(t *testing.T) {
 }
 
 func TestApplyAntigravityPromptCloak_BlankInstructionIsNotMoved(t *testing.T) {
-	payload := []byte(`{"request":{"systemInstruction":{"parts":[{"text":"  \n"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
+	payload := []byte(`{"request":{"systemInstruction":{"parts":[{"text":"  \n"},{"inlineData":{"data":"AA=="}}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
 
 	got := cloakedAntigravityPayload(t, payload, true)
 
-	if n := len(ojson.GetBytes(got, "request.contents.0.parts").Array()); n != 1 {
-		t.Fatalf("contents parts = %d, want 1", n)
+	if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != acpOnlyIntro {
+		t.Fatalf("ACP introduction with blank instructions = %q", text)
+	}
+	if data := ojson.GetBytes(got, "request.systemInstruction.parts.1.inlineData.data").String(); data != "AA==" {
+		t.Fatal("non-text system part was not preserved")
 	}
 }
