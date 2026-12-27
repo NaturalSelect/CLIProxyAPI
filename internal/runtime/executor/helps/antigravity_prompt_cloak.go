@@ -22,10 +22,9 @@ const (
 	antigravityUserRequestOpen  = antigravityUserRequestTag + "\n"
 	antigravityUserRequestClose = "\n</USER_REQUEST>"
 
-	antigravityACPIntro     = antigravityUserRequestOpen + AntigravityPromptCloakBasePrefix + antigravityUserRequestClose
-	antigravityACPAgentOpen = antigravityUserRequestOpen + AntigravityPromptCloakBasePrefix +
-		", before you start working, please act as the following Agent to maintain high-level consistency:\n<agent>"
-	antigravityACPAgentClose = "</agent>" + antigravityUserRequestClose
+	antigravityACPSeparator  = "\n\n"
+	antigravityACPAgentOpen  = ", before you start working, please act as the following Agent to maintain high-level consistency:\n<agent>"
+	antigravityACPAgentClose = "</agent>"
 )
 
 type AntigravityPromptCloak struct {
@@ -117,10 +116,8 @@ func IsAntigravityClientUserAgent(userAgent string) bool {
 func AntigravitySessionText(parts ojson.Result) string {
 	var pending strings.Builder
 	var closing string
-	skippedIntro := false
-	items := parts.Array()
-	for i := 0; i < len(items); i++ {
-		text := items[i].Get("text").String()
+	for _, part := range parts.Array() {
+		text := part.Get("text").String()
 		if closing != "" {
 			pending.WriteString(text)
 			if !strings.Contains(text, closing) {
@@ -128,21 +125,11 @@ func AntigravitySessionText(parts ojson.Result) string {
 			}
 			text = pending.String()
 			pending.Reset()
-		} else if !skippedIntro {
-			// NOTE: The literal agent instructions need not be valid XML.
-			if isAntigravityACPIntro(text) {
-				skippedIntro = true
-				continue
-			}
-			// NOTE: Rejoin review prose split from its request by the ACP introduction.
-			if strings.HasSuffix(text, "\n") && i+2 < len(items) &&
-				isAntigravityACPIntro(items[i+1].Get("text").String()) && UnwrapAntigravityUserRequest(text) != "" {
-				i += 2
-				text += items[i].Get("text").String()
-				skippedIntro = true
-			}
+		} else {
+			// NOTE: Remove literal agent instructions before parsing potentially split XML.
+			text = stripAntigravityACPIntro(text)
 		}
-		closing, _ = antigravitySplitContext(text)
+		closing = antigravitySplitContext(text)
 		if closing != "" {
 			pending.WriteString(text)
 			continue
@@ -154,16 +141,14 @@ func AntigravitySessionText(parts ojson.Result) string {
 	return UnwrapAntigravityUserRequest(pending.String())
 }
 
-func antigravitySplitContext(text string) (string, []*antigravityPromptElement) {
+func antigravitySplitContext(text string) string {
 	for _, tag := range []string{"ADDITIONAL_METADATA", "USER_SETTINGS_CHANGE"} {
 		end := "\n</" + tag + ">"
-		if strings.Contains(text, "<"+tag+">\n") && !strings.HasSuffix(text, end) {
-			if elements := readAntigravityPromptElements(text + end); len(elements) > 0 {
-				return end, elements
-			}
+		if strings.Contains(text, "<"+tag+">\n") && !strings.HasSuffix(text, end) && len(readAntigravityPromptElements(text+end)) > 0 {
+			return end
 		}
 	}
-	return "", nil
+	return ""
 }
 
 func antigravityRequestElements(text string) (string, []*antigravityPromptElement) {
@@ -221,33 +206,41 @@ func UnwrapAntigravityUserRequest(text string) string {
 
 func antigravityACPText(systemPrompt string) string {
 	if systemPrompt == "" {
-		return antigravityACPIntro
+		return AntigravityPromptCloakBasePrefix
 	}
-	return antigravityACPAgentOpen + systemPrompt + antigravityACPAgentClose
+	return AntigravityPromptCloakBasePrefix + antigravityACPAgentOpen + systemPrompt + antigravityACPAgentClose
 }
 
-func isAntigravityACPIntro(text string) bool {
-	return text == antigravityACPIntro ||
-		strings.HasPrefix(text, antigravityACPAgentOpen) && strings.HasSuffix(text, antigravityACPAgentClose)
-}
-
-func antigravityRequestOffset(text string) int {
-	if strings.HasPrefix(text, antigravityUserRequestTag) {
-		return 0
+func stripAntigravityACPIntro(text string) string {
+	if !strings.Contains(text, AntigravityPromptCloakBasePrefix) {
+		return text
 	}
-	if !strings.Contains(text, "<USER_REQUEST") {
-		return -1
+	start := antigravityRequestBodyOffset(text)
+	if start < 0 {
+		return text
 	}
-	_, elements := antigravityRequestElements(text)
-	if len(elements) == 0 {
-		_, elements = antigravitySplitContext(text)
+	rest, ok := strings.CutPrefix(text[start:], "\n"+AntigravityPromptCloakBasePrefix)
+	if !ok {
+		return text
 	}
-	for _, element := range elements {
-		if element.name == "USER_REQUEST" {
-			return element.start
+	if prompt, agent := strings.CutPrefix(rest, antigravityACPAgentOpen); agent {
+		_, rest, ok = strings.Cut(prompt, antigravityACPAgentClose+antigravityACPSeparator)
+		if ok {
+			return text[:start+1] + rest
 		}
+		_, rest, ok = strings.Cut(prompt, antigravityACPAgentClose+antigravityUserRequestClose)
+		if !ok {
+			return text
+		}
+		return text[:start+1] + antigravityUserRequestClose + rest
 	}
-	return -1
+	if user, merged := strings.CutPrefix(rest, antigravityACPSeparator); merged {
+		return text[:start+1] + user
+	}
+	if strings.HasPrefix(rest, antigravityUserRequestClose) {
+		return text[:start+1] + rest
+	}
+	return text
 }
 
 func firstAntigravityRequest(turns []ojson.Result) (turnIndex, partIndex, offset int) {
@@ -265,18 +258,42 @@ func firstAntigravityRequest(turns []ojson.Result) (turnIndex, partIndex, offset
 			}
 		}
 		for j, part := range parts {
-			if start := antigravityRequestOffset(part.Get("text").String()); start >= 0 {
+			if start := antigravityRequestBodyOffset(part.Get("text").String()); start >= 0 {
 				return i, j, start
 			}
 		}
 	}
-	return turnIndex, partIndex, 0
+	return turnIndex, partIndex, -1
+}
+
+func mergeAntigravityACPIntro(text string, offset int, intro string) string {
+	opening, rest := text[:offset], text[offset:]
+	if before, ok := strings.CutSuffix(opening, "/>"); ok {
+		return before + ">\n" + intro + antigravityUserRequestClose + rest
+	}
+	rest = strings.TrimPrefix(rest, "\n")
+	if strings.HasPrefix(rest, "</USER_REQUEST>") {
+		rest = "\n" + rest
+	}
+	if !strings.HasPrefix(rest, antigravityUserRequestClose) {
+		intro += antigravityACPSeparator
+	}
+	return opening + "\n" + intro + rest
 }
 
 func insertAntigravityACPIntro(doc *ojson.Doc, intro string) {
-	introPart := marshalAntigravityTextPart(intro)
 	turns := doc.Get("request.contents").Array()
 	turn, index, offset := firstAntigravityRequest(turns)
+	partsPath := "request.contents." + strconv.Itoa(turn) + ".parts"
+	if offset >= 0 {
+		path := partsPath + "." + strconv.Itoa(index) + ".text"
+		text := doc.Get(path).String()
+		merged := mergeAntigravityACPIntro(text, offset, intro)
+		setAntigravityRaw(doc, path, marshalAntigravityString(merged))
+		return
+	}
+
+	introPart := marshalAntigravityTextPart(antigravityUserRequestOpen + intro + antigravityUserRequestClose)
 	if turn == -1 {
 		raw := make([]string, 0, len(turns)+1)
 		raw = append(raw, `{"role":"user","parts":[`+introPart+`]}`)
@@ -287,19 +304,10 @@ func insertAntigravityACPIntro(doc *ojson.Doc, intro string) {
 		return
 	}
 
-	partsPath := "request.contents." + strconv.Itoa(turn) + ".parts"
 	parts := turns[turn].Get("parts").Array()
-	raw := make([]string, 0, len(parts)+2)
+	raw := make([]string, 0, len(parts)+1)
 	for _, part := range parts[:index] {
 		raw = append(raw, part.Raw)
-	}
-	if offset != 0 {
-		// NOTE: Keep inline review prose and runtime notices ahead of both requests.
-		text := parts[index].Get("text").String()
-		raw = append(raw, marshalAntigravityTextPart(text[:offset]))
-		path := partsPath + "." + strconv.Itoa(index)
-		setAntigravityRaw(doc, path+".text", marshalAntigravityString(text[offset:]))
-		parts[index] = doc.Get(path)
 	}
 	raw = append(raw, introPart)
 	for _, part := range parts[index:] {

@@ -73,6 +73,34 @@ func readAntigravityPromptElements(text string) []*antigravityPromptElement {
 	}
 }
 
+// NOTE: Stop at the first top-level request. Its body may span parts or contain literal, malformed markup.
+func antigravityRequestBodyOffset(text string) int {
+	if strings.HasPrefix(text, antigravityUserRequestTag) {
+		return len(antigravityUserRequestTag)
+	}
+	if !strings.Contains(text, "<USER_REQUEST") {
+		return -1
+	}
+	decoder := xml.NewDecoder(strings.NewReader(text))
+	for {
+		start := int(decoder.InputOffset())
+		token, err := decoder.Token()
+		if err != nil {
+			return -1
+		}
+		element, ok := token.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		if element.Name.Local == "USER_REQUEST" && strings.HasPrefix(text[start:], "<USER_REQUEST") {
+			return int(decoder.InputOffset())
+		}
+		if errSkip := decoder.Skip(); errSkip != nil {
+			return -1
+		}
+	}
+}
+
 func (element *antigravityPromptElement) attribute(name string) string {
 	for _, attr := range element.attrs {
 		if attr.Name == (xml.Name{Local: name}) {

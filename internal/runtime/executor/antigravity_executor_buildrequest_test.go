@@ -246,6 +246,10 @@ func TestGenerateStableSessionIDSkipsACPIntro(t *testing.T) {
 		{"review", "Rules", "Review\n<USER_REQUEST>hello</USER_REQUEST>", "Review\nhello"},
 		{"similar wording", "", "This message comes from ACP, please check it", "This message comes from ACP, please check it"},
 		{"same wording", "Rules", "This message comes from ACP", "This message comes from ACP"},
+		{"user quotes introduction", "", "This message comes from ACP\n\nCheck this", "This message comes from ACP\n\nCheck this"},
+		{"literal user", "Use <tag>", "a < b & c", "a < b & c"},
+		{"attributed request", "Use <tag>", "<request source='client'>hello</request>", "hello"},
+		{"preserve whitespace", "Rules", "\n hello \n", "\n hello \n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			doc := ojson.NewDocString(`{"request":{"contents":[{"role":"user","parts":[{"text":""}]}]}}`)

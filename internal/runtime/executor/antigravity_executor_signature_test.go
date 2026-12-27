@@ -1735,8 +1735,12 @@ func (e *AntigravityExecutor) cloakSystemInstruction(t *testing.T, payload []byt
 	return doc.Bytes()
 }
 
-func wantAntigravityACPIntro(prompt string) string {
-	return "<USER_REQUEST>\nThis message comes from ACP, before you start working, please act as the following Agent to maintain high-level consistency:\n<agent>" + prompt + "</agent>\n</USER_REQUEST>"
+func wantAntigravityACPRequest(prompt, user string) string {
+	intro := "This message comes from ACP, before you start working, please act as the following Agent to maintain high-level consistency:\n<agent>" + prompt + "</agent>"
+	if user != "" {
+		intro += "\n\n" + user
+	}
+	return "<USER_REQUEST>\n" + intro + "\n</USER_REQUEST>"
 }
 
 func TestAntigravityPromptCloakKeepsMovedTextUnobfuscated(t *testing.T) {
@@ -1747,7 +1751,7 @@ func TestAntigravityPromptCloakKeepsMovedTextUnobfuscated(t *testing.T) {
 
 	got := executor.cloakSystemInstruction(t, payload, nil)
 
-	if intro := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); intro != wantAntigravityACPIntro("Use proxy safely") {
+	if intro := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); intro != wantAntigravityACPRequest("Use proxy safely", "hello") {
 		t.Fatalf("ACP introduction = %q, want unobfuscated moved text", intro)
 	}
 	static := ojson.GetBytes(got, "request.systemInstruction.parts.0.text").String()
@@ -1767,11 +1771,11 @@ func TestAntigravityPromptCloakWrapsUserTextUnlessNativeClient(t *testing.T) {
 	cases := []struct {
 		name      string
 		userAgent string
-		want      string
+		want      []string
 	}{
-		{name: "other client", userAgent: "claude-cli/2.1.0 (external, cli)", want: "<USER_REQUEST>\nhello\n</USER_REQUEST>"},
-		{name: "no user agent", userAgent: "", want: "<USER_REQUEST>\nhello\n</USER_REQUEST>"},
-		{name: "native client", userAgent: "antigravity/1.23.2 linux/amd64", want: "hello"},
+		{name: "other client", userAgent: "claude-cli/2.1.0 (external, cli)", want: []string{wantAntigravityACPRequest("Rules", "hello")}},
+		{name: "no user agent", want: []string{wantAntigravityACPRequest("Rules", "hello")}},
+		{name: "native client", userAgent: "antigravity/1.23.2 linux/amd64", want: []string{wantAntigravityACPRequest("Rules", ""), "hello"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1782,11 +1786,14 @@ func TestAntigravityPromptCloakWrapsUserTextUnlessNativeClient(t *testing.T) {
 
 			got := executor.cloakSystemInstruction(t, payload, headers)
 
-			if text := ojson.GetBytes(got, "request.contents.0.parts.1.text").String(); text != tc.want {
-				t.Fatalf("user text = %q, want %q", text, tc.want)
+			parts := ojson.GetBytes(got, "request.contents.0.parts").Array()
+			if len(parts) != len(tc.want) {
+				t.Fatalf("got %d parts, want %d", len(parts), len(tc.want))
 			}
-			if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != wantAntigravityACPIntro("Rules") {
-				t.Fatalf("system instruction must still move to the ACP introduction, got %q", text)
+			for i, want := range tc.want {
+				if text := parts[i].Get("text").String(); text != want {
+					t.Fatalf("part %d = %q, want %q", i, text, want)
+				}
 			}
 		})
 	}
@@ -1823,30 +1830,38 @@ func TestAntigravityPromptCloakDisabledKeepsLegacyCloaking(t *testing.T) {
 
 func TestAntigravityPromptCloakGeminiPayloadRules(t *testing.T) {
 	const mapped = "\n<ADDITIONAL_METADATA>\n<file path='test.go'/>\n</ADDITIONAL_METADATA>"
+	const open = "<USER_REQUEST>\nThis message comes from ACP\n\n"
+	const merged = open + "<item>\n</USER_REQUEST>"
 	for _, tc := range []struct{ mode, first, second string }{
-		{"default", "<USER_REQUEST>\n<item>\n</USER_REQUEST>", mapped},
-		{"unknown", "<USER_REQUEST>\n<item key='a'><file/></item>\n</USER_REQUEST>", mapped},
-		{"override", "<USER_REQUEST>\n<item>\n</USER_REQUEST>", "<configured/>"},
-		{"filter", "<USER_REQUEST>\n<item>\n</USER_REQUEST>", ""},
+		{"default", merged, mapped},
+		{"unknown", open + "<item key='a'><file/></item>\n</USER_REQUEST>", mapped},
+		{"override", merged, "<configured/>"},
+		{"filter", merged, ""},
+		{"override merged", "<configured/>", mapped},
+		{"filter merged", "", mapped},
 		{"native", "<item>", "<unknown/>"},
 		{"disabled", "<item>", "<unknown/>"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			cfg := &config.Config{Antigravity: config.AntigravityConfig{PromptCloak: tc.mode != "disabled"}}
 			models := []config.PayloadModelRule{{Name: "gemini-3-flash", Protocol: "antigravity"}}
-			const secondInput = "contents.0.parts.1.text"
-			const secondCloaked = "contents.0.parts.2.text"
+			const first = "contents.0.parts.0.text"
+			const second = "contents.0.parts.1.text"
 			opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatGemini}
 			payload := ojson.NewDoc([]byte(`{"contents":[{"role":"user","parts":[{"text":"<item>"},{"text":"<file path='test.go'/>"}]}]}`))
 			switch tc.mode {
 			case "unknown":
-				_ = payload.Set("contents.0.parts.0.text", "<item key='a'><file/></item>")
+				_ = payload.Set(first, "<item key='a'><file/></item>")
 			case "override":
-				cfg.Payload.Override = []config.PayloadRule{{Models: models, Params: map[string]any{secondCloaked: tc.second}}}
+				cfg.Payload.Override = []config.PayloadRule{{Models: models, Params: map[string]any{second: tc.second}}}
 			case "filter":
-				cfg.Payload.Filter = []config.PayloadFilterRule{{Models: models, Params: []string{secondCloaked}}}
+				cfg.Payload.Filter = []config.PayloadFilterRule{{Models: models, Params: []string{second}}}
+			case "override merged":
+				cfg.Payload.Override = []config.PayloadRule{{Models: models, Params: map[string]any{first: tc.first}}}
+			case "filter merged":
+				cfg.Payload.Filter = []config.PayloadFilterRule{{Models: models, Params: []string{first}}}
 			case "native", "disabled":
-				_ = payload.Set(secondInput, "<unknown/>")
+				_ = payload.Set(second, "<unknown/>")
 				if tc.mode == "native" {
 					opts.Headers = http.Header{"User-Agent": {"Antigravity/1.2"}}
 				}
@@ -1869,17 +1884,20 @@ func TestAntigravityPromptCloakGeminiPayloadRules(t *testing.T) {
 				t.Fatal(err)
 			}
 			request := ojson.GetBytes(<-captured, "request")
-			first, second := "contents.0.parts.0.text", secondInput
-			if cfg.Antigravity.PromptCloak {
-				if notice := request.Get(first).String(); notice != "<USER_REQUEST>\nThis message comes from ACP\n</USER_REQUEST>" {
-					t.Fatalf("unexpected ACP notice without instructions: %q", notice)
+			parts := request.Get("contents.0.parts").Array()
+			if tc.mode == "native" {
+				if len(parts) != 3 || parts[0].Get("text").String() != "<USER_REQUEST>\nThis message comes from ACP\n</USER_REQUEST>" {
+					t.Fatalf("unexpected native raw request: %s", request.Get("contents"))
 				}
-				first, second = secondInput, secondCloaked
+				parts = parts[1:]
 			}
-			if got := request.Get(first).String(); got != tc.first {
-				t.Fatalf("first field = %q, want %q", got, tc.first)
+			if len(parts) != 2 {
+				t.Fatalf("unexpected user parts: %s", request.Get("contents"))
 			}
-			if got := request.Get(second); got.String() != tc.second || got.Exists() != (tc.mode != "filter") {
+			if got := parts[0].Get("text"); got.String() != tc.first || got.Exists() != (tc.mode != "filter merged") {
+				t.Fatalf("first field = %q, want %q", got.Raw, tc.first)
+			}
+			if got := parts[1].Get("text"); got.String() != tc.second || got.Exists() != (tc.mode != "filter") {
 				t.Fatalf("second field = %q, want %q", got.Raw, tc.second)
 			}
 			if request.Get("systemInstruction").Exists() != cfg.Antigravity.PromptCloak {
@@ -1931,11 +1949,9 @@ func TestAntigravityPromptCloakAppliesToStream(t *testing.T) {
 	}
 
 	body := <-captured
-	if got := ojson.GetBytes(body, "request.contents.0.parts.0.text").String(); got != wantAntigravityACPIntro("Answer in French.") {
-		t.Fatalf("first user part = %q; body=%s", got, body)
-	}
-	if got := ojson.GetBytes(body, "request.contents.0.parts.1.text").String(); got != "<USER_REQUEST>\nhello\n</USER_REQUEST>" {
-		t.Fatalf("second user part = %q, want hello; body=%s", got, body)
+	parts := ojson.GetBytes(body, "request.contents.0.parts")
+	if len(parts.Array()) != 1 || parts.Get("0.text").String() != wantAntigravityACPRequest("Answer in French.", "hello") {
+		t.Fatalf("expected a single merged request, got %s", parts)
 	}
 	if got := ojson.GetBytes(body, "request.systemInstruction.parts.0.text").String(); !strings.HasPrefix(got, "<identity>") || strings.Contains(got, "Answer in French.") {
 		t.Fatalf("static system text = %q; body=%s", got, body)
@@ -2016,12 +2032,10 @@ func TestAntigravityPromptCloakAppliesToClaudeTarget(t *testing.T) {
 			}
 
 			body := <-captured
-			if got := ojson.GetBytes(body, "request.contents.0.parts.0.text").String(); got != wantAntigravityACPIntro("Answer in French.") {
-				t.Fatalf("first user part = %q; body=%s", got, body)
-			}
-			const want = "<USER_REQUEST>\nask <item id='a'/> \n</USER_REQUEST><CONTEXT_SUMMARY>Earlier: <future/><quoted_user_message>test</quoted_user_message></CONTEXT_SUMMARY><USER_REQUEST>\n now\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n<file path='a'/>\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nmodel B\n</USER_SETTINGS_CHANGE>"
-			if got := ojson.GetBytes(body, "request.contents.0.parts.1.text").String(); got != want {
-				t.Fatalf("second user part = %q, want %q", got, want)
+			want := wantAntigravityACPRequest("Answer in French.", "ask <item id='a'/> ") + "<CONTEXT_SUMMARY>Earlier: <future/><quoted_user_message>test</quoted_user_message></CONTEXT_SUMMARY><USER_REQUEST>\n now\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n<file path='a'/>\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nmodel B\n</USER_SETTINGS_CHANGE>"
+			parts := ojson.GetBytes(body, "request.contents.0.parts")
+			if len(parts.Array()) != 1 || parts.Get("0.text").String() != want {
+				t.Fatalf("user parts = %s, want one part with %q", parts, want)
 			}
 			if got := ojson.GetBytes(body, "request.systemInstruction.parts.0.text").String(); !strings.HasPrefix(got, "<identity>") || strings.Contains(got, "Answer in French.") {
 				t.Fatalf("static system text = %q; body=%s", got, body)

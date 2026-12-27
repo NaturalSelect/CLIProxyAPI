@@ -1422,8 +1422,8 @@ oauth:
     antigravity:
       # identity-confuse: false       # optional: prepend the native Antigravity identity to the system instruction
       # prompt-cloak: false           # optional: replace the system instruction text with the built-in Antigravity prompt.
-                                    # A separate <USER_REQUEST> identifies ACP as the source immediately before the user's
-                                    # first request, after any leading notices or review prose.
+                                    # The first <USER_REQUEST> starts with the ACP introduction, followed by a blank line
+                                    # and the user's text in the same block. Leading notices and review prose stay outside.
                                     # Only nonblank original instructions add the role guidance and an unobfuscated <agent> block.
                                     # Each text field is parsed separately. Ordinary input follows Antigravity order: rendered
                                     # review prose, <USER_REQUEST> (even for an empty response), then optional combined
