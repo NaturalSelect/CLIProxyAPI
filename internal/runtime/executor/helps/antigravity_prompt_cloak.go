@@ -2,6 +2,7 @@ package helps
 
 import (
 	"bytes"
+	_ "embed"
 	"strconv"
 	"strings"
 
@@ -9,11 +10,10 @@ import (
 	"github.com/MoeForge/moego/ojson"
 )
 
-// NOTE: Verbatim stock ephemeral_message.tmpl (271 bytes), wrapped in its tag like the identity prompt.
-const antigravityEphemeralMessageNote = "<ephemeral_message>\n" +
-	"There will be an <EPHEMERAL_MESSAGE> appearing in the conversation at times. This is not coming from the user, but instead injected by the system as important information to pay attention to. \n" +
-	"Do not respond to nor acknowledge those messages, but do follow them strictly.\n" +
-	"</ephemeral_message>\n"
+//go:embed antigravity_prompt_cloak.txt
+var antigravityPromptCloakSystemPrompt string
+
+var antigravityPromptCloakSystemPart = marshalAntigravityTextPart(antigravityPromptCloakSystemPrompt)
 
 const AntigravityPromptCloakBasePrefix = "To be precise, you are hosted on the Antigravity platform. " +
 	"The following messages are wrapped by <USER_REQUEST>, including the system message.\n\n"
@@ -24,7 +24,6 @@ const (
 	antigravityUserRequestClose = "\n</USER_REQUEST>"
 )
 
-// NOTE: The static prompt expects caller instructions in an ephemeral message and user text in <USER_REQUEST>.
 func ApplyAntigravityPromptCloak(doc *ojson.Doc, wrapUserRequests bool) {
 	var texts, extraParts []string
 	for _, path := range []string{"request.systemInstruction", "request.system_instruction"} {
@@ -57,13 +56,11 @@ func ApplyAntigravityPromptCloak(doc *ojson.Doc, wrapUserRequests bool) {
 		wrapAntigravityUserRequests(doc)
 	}
 
-	static := antigravityIdentityPrefix
 	if len(movable) > 0 {
-		static += antigravityEphemeralMessageNote
 		insertAntigravityReminderIntoFirstUserTurn(doc, antigravityEphemeralMessageText(strings.Join(movable, "\n\n")))
 	}
 
-	staticParts := append([]string{marshalAntigravityTextPart(static)}, extraParts...)
+	staticParts := append([]string{antigravityPromptCloakSystemPart}, extraParts...)
 	instruction := `{"role":"user","parts":[` + strings.Join(staticParts, ",") + `]}`
 	setAntigravityRaw(doc, "request.systemInstruction", instruction)
 	// Deleting a missing key is not an error; any other failure leaves the document unchanged.

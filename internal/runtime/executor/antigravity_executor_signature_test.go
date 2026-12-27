@@ -1739,8 +1739,10 @@ func TestAntigravityPromptCloakKeepsMovedTextUnobfuscated(t *testing.T) {
 		t.Fatalf("reminder = %q, want unobfuscated moved text", reminder)
 	}
 	static := ojson.GetBytes(got, "request.systemInstruction.parts.0.text").String()
-	if !strings.Contains(static, "<identity>") || !strings.Contains(static, "<ephemeral_message>") {
-		t.Fatalf("static system text = %q, want identity and ephemeral message note", static)
+	for _, section := range []string{"<identity>", "<web_application_development>", "<ephemeral_message>", "<guidelines>", "<communication_style>"} {
+		if strings.Count(static, section) != 1 {
+			t.Fatalf("expected one %s section in the system prompt", section)
+		}
 	}
 }
 

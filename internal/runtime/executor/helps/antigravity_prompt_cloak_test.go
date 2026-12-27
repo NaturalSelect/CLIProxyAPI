@@ -9,21 +9,22 @@ import (
 
 const wrappedHello = "<USER_REQUEST>\nhello\n</USER_REQUEST>"
 
-func cloakedAntigravityPayload(payload []byte, wrapUserRequests bool) []byte {
+func cloakedAntigravityPayload(t *testing.T, payload []byte, wrapUserRequests bool) []byte {
+	t.Helper()
 	doc := ojson.NewDoc(payload)
 	ApplyAntigravityPromptCloak(doc, wrapUserRequests)
-	return doc.Bytes()
+	got := doc.Bytes()
+	if text := ojson.GetBytes(got, "request.systemInstruction.parts.0.text").String(); text != antigravityPromptCloakSystemPrompt {
+		t.Fatal("system instruction differs from the embedded prompt")
+	}
+	return got
 }
 
 func TestApplyAntigravityPromptCloak_MovesTextParts(t *testing.T) {
 	payload := []byte(`{"request":{"systemInstruction":{"role":"user","parts":[{"text":"A"},{"text":"B"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
 
-	got := cloakedAntigravityPayload(payload, true)
+	got := cloakedAntigravityPayload(t, payload, true)
 
-	wantStatic := antigravityIdentityPrefix + antigravityEphemeralMessageNote
-	if text := ojson.GetBytes(got, "request.systemInstruction.parts.0.text").String(); text != wantStatic {
-		t.Fatalf("static system text = %q, want %q", text, wantStatic)
-	}
 	if n := len(ojson.GetBytes(got, "request.systemInstruction.parts").Array()); n != 1 {
 		t.Fatalf("systemInstruction parts = %d, want 1", n)
 	}
@@ -41,20 +42,17 @@ func TestApplyAntigravityPromptCloak_MovesTextParts(t *testing.T) {
 func TestApplyAntigravityPromptCloak_StringInstruction(t *testing.T) {
 	payload := []byte(`{"request":{"systemInstruction":"Be brief","contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
 
-	got := cloakedAntigravityPayload(payload, true)
+	got := cloakedAntigravityPayload(t, payload, true)
 
 	if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != "<EPHEMERAL_MESSAGE>\n"+AntigravityPromptCloakBasePrefix+"Be brief\n</EPHEMERAL_MESSAGE>" {
 		t.Fatalf("reminder text = %q", text)
-	}
-	if text := ojson.GetBytes(got, "request.systemInstruction.parts.0.text").String(); !strings.HasPrefix(text, antigravityIdentityPrefix) {
-		t.Fatalf("static system text = %q", text)
 	}
 }
 
 func TestApplyAntigravityPromptCloak_SnakeCaseInstruction(t *testing.T) {
 	payload := []byte(`{"request":{"system_instruction":{"parts":[{"text":"Be brief"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
 
-	got := cloakedAntigravityPayload(payload, true)
+	got := cloakedAntigravityPayload(t, payload, true)
 
 	if ojson.GetBytes(got, "request.system_instruction").Exists() {
 		t.Fatalf("system_instruction should be removed: %s", got)
@@ -62,15 +60,12 @@ func TestApplyAntigravityPromptCloak_SnakeCaseInstruction(t *testing.T) {
 	if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != "<EPHEMERAL_MESSAGE>\n"+AntigravityPromptCloakBasePrefix+"Be brief\n</EPHEMERAL_MESSAGE>" {
 		t.Fatalf("reminder text = %q", text)
 	}
-	if text := ojson.GetBytes(got, "request.systemInstruction.parts.0.text").String(); !strings.HasPrefix(text, antigravityIdentityPrefix) {
-		t.Fatalf("static system text = %q", text)
-	}
 }
 
 func TestApplyAntigravityPromptCloak_SkipsLeadingModelTurn(t *testing.T) {
 	payload := []byte(`{"request":{"systemInstruction":{"parts":[{"text":"Rules"}]},"contents":[{"role":"model","parts":[{"text":"hi"}]},{"role":"user","parts":[{"text":"hello"}]}]}}`)
 
-	got := cloakedAntigravityPayload(payload, true)
+	got := cloakedAntigravityPayload(t, payload, true)
 
 	if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != "hi" {
 		t.Fatalf("model turn changed: %q", text)
@@ -86,7 +81,7 @@ func TestApplyAntigravityPromptCloak_SkipsLeadingModelTurn(t *testing.T) {
 func TestApplyAntigravityPromptCloak_PlacesAfterFunctionResponses(t *testing.T) {
 	payload := []byte(`{"request":{"systemInstruction":{"parts":[{"text":"Rules"}]},"contents":[{"role":"user","parts":[{"functionResponse":{"name":"a","response":{}}},{"text":"hello"}]}]}}`)
 
-	got := cloakedAntigravityPayload(payload, true)
+	got := cloakedAntigravityPayload(t, payload, true)
 
 	if !ojson.GetBytes(got, "request.contents.0.parts.0.functionResponse").Exists() {
 		t.Fatalf("functionResponse must stay first: %s", got)
@@ -102,7 +97,7 @@ func TestApplyAntigravityPromptCloak_PlacesAfterFunctionResponses(t *testing.T) 
 func TestApplyAntigravityPromptCloak_NoUserTurn(t *testing.T) {
 	payload := []byte(`{"request":{"systemInstruction":{"parts":[{"text":"Rules"}]},"contents":[{"role":"model","parts":[{"text":"hi"}]}]}}`)
 
-	got := cloakedAntigravityPayload(payload, true)
+	got := cloakedAntigravityPayload(t, payload, true)
 
 	if role := ojson.GetBytes(got, "request.contents.0.role").String(); role != "user" {
 		t.Fatalf("contents.0.role = %q, want user", role)
@@ -118,7 +113,7 @@ func TestApplyAntigravityPromptCloak_NoUserTurn(t *testing.T) {
 func TestApplyAntigravityPromptCloak_NoContents(t *testing.T) {
 	payload := []byte(`{"request":{"systemInstruction":{"parts":[{"text":"Rules"}]}}}`)
 
-	got := cloakedAntigravityPayload(payload, true)
+	got := cloakedAntigravityPayload(t, payload, true)
 
 	if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != "<EPHEMERAL_MESSAGE>\n"+AntigravityPromptCloakBasePrefix+"Rules\n</EPHEMERAL_MESSAGE>" {
 		t.Fatalf("reminder text = %q", text)
@@ -128,11 +123,8 @@ func TestApplyAntigravityPromptCloak_NoContents(t *testing.T) {
 func TestApplyAntigravityPromptCloak_NoSystemInstruction(t *testing.T) {
 	payload := []byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
 
-	got := cloakedAntigravityPayload(payload, true)
+	got := cloakedAntigravityPayload(t, payload, true)
 
-	if text := ojson.GetBytes(got, "request.systemInstruction.parts.0.text").String(); text != antigravityIdentityPrefix {
-		t.Fatalf("static system text = %q, want identity only", text)
-	}
 	if n := len(ojson.GetBytes(got, "request.contents.0.parts").Array()); n != 1 {
 		t.Fatalf("contents parts = %d, want 1", n)
 	}
@@ -144,7 +136,7 @@ func TestApplyAntigravityPromptCloak_NoSystemInstruction(t *testing.T) {
 func TestApplyAntigravityPromptCloak_WrapsEveryUserTurn(t *testing.T) {
 	payload := []byte(`{"request":{"systemInstruction":{"parts":[{"text":"Rules"}]},"contents":[{"role":"user","parts":[{"text":"one"}]},{"role":"model","parts":[{"text":"answer"}]},{"role":"user","parts":[{"text":"two"}]}]}}`)
 
-	got := cloakedAntigravityPayload(payload, true)
+	got := cloakedAntigravityPayload(t, payload, true)
 
 	if text := ojson.GetBytes(got, "request.contents.0.parts.1.text").String(); text != "<USER_REQUEST>\none\n</USER_REQUEST>" {
 		t.Fatalf("first user text = %q", text)
@@ -160,7 +152,7 @@ func TestApplyAntigravityPromptCloak_WrapsEveryUserTurn(t *testing.T) {
 func TestApplyAntigravityPromptCloak_EnvelopeSpansMultipleParts(t *testing.T) {
 	payload := []byte(`{"request":{"systemInstruction":{"parts":[{"text":"Rules"}]},"contents":[{"role":"user","parts":[{"text":"first"},{"inlineData":{"mimeType":"image/png","data":"AA=="}},{"text":"last"}]}]}}`)
 
-	got := cloakedAntigravityPayload(payload, true)
+	got := cloakedAntigravityPayload(t, payload, true)
 
 	if text := ojson.GetBytes(got, "request.contents.0.parts.1.text").String(); text != "<USER_REQUEST>\nfirst" {
 		t.Fatalf("first part = %q, want opening tag only", text)
@@ -176,7 +168,7 @@ func TestApplyAntigravityPromptCloak_EnvelopeSpansMultipleParts(t *testing.T) {
 func TestApplyAntigravityPromptCloak_LeavesNonUserTextUnwrapped(t *testing.T) {
 	payload := []byte(`{"request":{"contents":[{"role":"user","parts":[{"functionResponse":{"name":"a","response":{}}}]},{"role":"user","parts":[{"text":"<system-reminder>\nctx\n</system-reminder>"},{"text":"<EPHEMERAL_MESSAGE>\nx\n</EPHEMERAL_MESSAGE>"},{"text":"  \n"},{"text":"<USER_REQUEST>\nnative\n</USER_REQUEST>"}]},{"role":"model","parts":[{"text":"answer"}]}]}}`)
 
-	got := cloakedAntigravityPayload(payload, true)
+	got := cloakedAntigravityPayload(t, payload, true)
 
 	if gotContents, wantContents := ojson.GetBytes(got, "request.contents").Raw, ojson.GetBytes(payload, "request.contents").Raw; gotContents != wantContents {
 		t.Fatalf("contents changed:\n got %s\nwant %s", gotContents, wantContents)
@@ -186,7 +178,7 @@ func TestApplyAntigravityPromptCloak_LeavesNonUserTextUnwrapped(t *testing.T) {
 func TestApplyAntigravityPromptCloak_UserRequestKeepsLiteralCharacters(t *testing.T) {
 	payload := []byte(`{"request":{"contents":[{"role":"user","parts":[{"text":"a < b && \"c\""}]}]}}`)
 
-	got := cloakedAntigravityPayload(payload, true)
+	got := cloakedAntigravityPayload(t, payload, true)
 
 	if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != "<USER_REQUEST>\na < b && \"c\"\n</USER_REQUEST>" {
 		t.Fatalf("user text = %q", text)
@@ -213,7 +205,7 @@ func TestUnwrapAntigravityUserRequest(t *testing.T) {
 func TestApplyAntigravityPromptCloak_SkipsWrappingWhenDisabled(t *testing.T) {
 	payload := []byte(`{"request":{"systemInstruction":{"parts":[{"text":"Rules"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
 
-	got := cloakedAntigravityPayload(payload, false)
+	got := cloakedAntigravityPayload(t, payload, false)
 
 	if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != "<EPHEMERAL_MESSAGE>\n"+AntigravityPromptCloakBasePrefix+"Rules\n</EPHEMERAL_MESSAGE>" {
 		t.Fatalf("reminder text = %q", text)
@@ -244,11 +236,8 @@ func TestIsAntigravityClientUserAgent(t *testing.T) {
 func TestApplyAntigravityPromptCloak_BlankInstructionIsNotMoved(t *testing.T) {
 	payload := []byte(`{"request":{"systemInstruction":{"parts":[{"text":"  \n"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
 
-	got := cloakedAntigravityPayload(payload, true)
+	got := cloakedAntigravityPayload(t, payload, true)
 
-	if text := ojson.GetBytes(got, "request.systemInstruction.parts.0.text").String(); text != antigravityIdentityPrefix {
-		t.Fatalf("static system text = %q, want identity only", text)
-	}
 	if n := len(ojson.GetBytes(got, "request.contents.0.parts").Array()); n != 1 {
 		t.Fatalf("contents parts = %d, want 1", n)
 	}
