@@ -111,6 +111,7 @@ func TestGeminiResponsesUnsupportedPayloadDoesNotRetargetSignature(t *testing.T)
 		{"text, file, tail", []string{text, file, tail(sig)}, []string{"message"}, nil},
 		{"text, code result, detached", []string{text, codeResult, detached(sig)}, []string{"message"}, nil},
 		{"function, file, empty thought, tail", []string{function, file, emptyThought, tail(sig)}, []string{"function_call"}, nil},
+		{"function, file, signed empty thought", []string{function, file, signedUnsupported(emptyThought, sig)}, []string{"function_call"}, nil},
 		{"function, signed file", []string{function, signedUnsupported(file, sig)}, []string{"function_call"}, nil},
 		{"text, signed code", []string{text, signedUnsupported(code, sig)}, []string{"message"}, nil},
 		{"signed text, file, tail keeps own signature", []string{`{"text":"answer","thoughtSignature":"` + sig + `"}`, file, tail(second)}, []string{"message"}, []string{sig}},
