@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1729,9 +1730,12 @@ func TestAntigravityDefaultFingerprintsObfuscatesSystemInstructionOnly(t *testin
 
 func (e *AntigravityExecutor) cloakSystemInstruction(t *testing.T, payload []byte, headers http.Header) []byte {
 	t.Helper()
-	cloak := e.preparePromptCloak(payload, headers)
 	doc := ojson.NewDoc(payload)
-	e.cloakSystemInstructionDoc(doc, cloak)
+	var prepared antigravityPreparedRequest
+	if e.cfg != nil && e.cfg.Antigravity.PromptCloak {
+		prepared.promptCloak = helps.PrepareAntigravityPromptCloakWithOrigins(doc.Get("request.contents"), nil, helps.IsAntigravityClientUserAgent(headers.Get("User-Agent")))
+	}
+	e.cloakSystemInstructionDoc(doc, &prepared)
 	return doc.Bytes()
 }
 
@@ -1825,6 +1829,85 @@ func TestAntigravityPromptCloakDisabledKeepsLegacyCloaking(t *testing.T) {
 	}
 	if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != "hello" {
 		t.Fatalf("legacy cloaking must not touch user content, got %q", text)
+	}
+}
+
+func TestAntigravityPromptCloakTranslationOrigins(t *testing.T) {
+	const notice = "<system-reminder>\nsame\n</system-reminder>"
+	for _, tc := range []struct {
+		format  sdktranslator.Format
+		payload string
+	}{
+		{sdktranslator.FormatOpenAI, `{"messages":[{"role":"user","content":"<system-reminder>\nsame\n</system-reminder>"},{"role":"developer","content":"same"},{"role":"user","content":[{"type":"text","text":"<system-reminder>\nsame\n</system-reminder>"}]}]}`},
+		{sdktranslator.FormatOpenAIResponse, `{"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"<system-reminder>\nsame\n</system-reminder>"}]},{"type":"message","role":"developer","content":"same"},{"type":"message","role":"user","content":"<system-reminder>\nsame\n</system-reminder>"}]}`},
+		{sdktranslator.FormatClaude, `{"messages":[{"role":"user","content":"<system-reminder>\nsame\n</system-reminder>"},{"role":"system","content":"same"},{"role":"user","content":[{"type":"text","text":"<system-reminder>\nsame\n</system-reminder>"}]}]}`},
+	} {
+		t.Run(tc.format.String(), func(t *testing.T) {
+			cfg := &config.Config{Antigravity: config.AntigravityConfig{PromptCloak: true}}
+			req := cliproxyexecutor.Request{Model: "gemini-3-flash", Payload: []byte(tc.payload)}
+			for _, native := range []bool{false, true} {
+				opts := cliproxyexecutor.Options{SourceFormat: tc.format, Metadata: map[string]any{"origin": "instruction"}}
+				if native {
+					opts.Headers = http.Header{"User-Agent": {"Antigravity/1.2"}}
+				}
+				request := captureAntigravityPromptRequest(t, cfg, req, opts)
+				var texts []string
+				for _, turn := range request.Get("contents").Array() {
+					for _, part := range turn.Get("parts").Array() {
+						texts = append(texts, part.Get("text").String())
+					}
+				}
+				if len(texts) != 3 || texts[0] != "<USER_REQUEST>\nThis message comes from ACP\n\n"+notice+"\n</USER_REQUEST>" || texts[1] != notice || texts[2] != "<USER_REQUEST>\n"+notice+"\n</USER_REQUEST>" {
+					t.Errorf("native=%t, wrong instruction boundaries: %q", native, texts)
+				}
+			}
+		})
+	}
+}
+
+func TestAntigravityPromptCloakClaudeDocument(t *testing.T) {
+	const code = "if i < n && ready {\n\tprint(\"<system-reminder>test</system-reminder>\")\n}\n"
+	payload := ojson.NewDocString(`{"messages":[{"role":"user","content":[{"type":"document","source":{"type":"text","media_type":"text/plain"}},{"type":"text","text":"Review"}]}]}`)
+	_ = payload.Set("messages.0.content.0.source.data", code)
+	cfg := &config.Config{Antigravity: config.AntigravityConfig{PromptCloak: true}}
+	request := captureAntigravityPromptRequest(t, cfg, cliproxyexecutor.Request{Model: "gemini-3-flash", Payload: payload.Bytes()}, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatClaude})
+	parts := request.Get("contents.0.parts")
+	if parts.Get("0.text").String() != "<USER_REQUEST>\nThis message comes from ACP\n\nReview\n</USER_REQUEST>" || parts.Get("1.text").String() != "\n<ADDITIONAL_METADATA>\n"+code+"\n</ADDITIONAL_METADATA>" {
+		t.Fatalf("document lost its source boundary: %s", parts)
+	}
+}
+
+func TestAntigravityPromptCloakRetryPayloadRules(t *testing.T) {
+	installFakeTPUSleeper(t, nil)
+	models := []config.PayloadModelRule{{Name: "*", Protocol: "antigravity"}}
+	const first = "contents.0.parts.0.text"
+	cfg := &config.Config{Antigravity: config.AntigravityConfig{PromptCloak: true}}
+	cfg.Payload.Override = []config.PayloadRule{{Models: models, Params: map[string]any{first: "configured"}}}
+	cfg.Payload.Filter = []config.PayloadFilterRule{{Models: models, Params: []string{"systemInstruction"}}}
+	cfg.Payload.Replace = []config.PayloadReplaceRule{{Models: models, Target: config.PayloadReplaceTarget{Paths: []string{"labels.trace"}}, Replacements: []config.PayloadReplacement{{"pattern": "^(.+)$", "replacement": "once-$1"}}}}
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, errRead := io.ReadAll(r.Body)
+		if errRead != nil {
+			t.Error(errRead)
+		}
+		request := ojson.GetBytes(raw, "request")
+		if request.Get("systemInstruction").Exists() || request.Get(first).String() != "configured" || request.Get("labels.trace").String() != "once-original" {
+			t.Errorf("payload rules lost or reapplied: %s", request.Get("contents"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if attempts.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, `{"error":{"code":503,"status":"UNAVAILABLE","message":"PREFILL_QUEUE_OVERLOADED"}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"done"}]},"finishReason":"STOP"}]}}`)
+	}))
+	defer server.Close()
+	req := cliproxyexecutor.Request{Model: "gemini-3-flash", Payload: []byte(`{"request":{"labels":{"trace":"original"},"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)}
+	_, err := NewAntigravityExecutor(cfg).Execute(t.Context(), newIssue7882Auth(t.Name(), server.URL), req, cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatAntigravity})
+	if err != nil || attempts.Load() != 2 {
+		t.Fatalf("retry attempts = %d, error = %v", attempts.Load(), err)
 	}
 }
 

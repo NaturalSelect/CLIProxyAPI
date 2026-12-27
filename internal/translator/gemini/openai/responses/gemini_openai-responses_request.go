@@ -22,10 +22,10 @@ import (
 const geminiResponsesThoughtSignature = "skip_thought_signature_validator"
 
 func ConvertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte, stream bool) ([]byte, error) {
-	return convertOpenAIResponsesRequestToGemini(modelName, inputRawJSON, stream)
+	return ConvertOpenAIResponsesRequestToGeminiWithOrigins(modelName, inputRawJSON, stream, nil)
 }
 
-func convertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte, stream bool) ([]byte, error) {
+func ConvertOpenAIResponsesRequestToGeminiWithOrigins(modelName string, inputRawJSON []byte, stream bool, origins *translatorcommon.PromptOrigins) ([]byte, error) {
 	rawJSON := inputRawJSON
 	var drops translatorcommon.UserTurnDrops
 
@@ -192,7 +192,7 @@ func convertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte
 						continue
 					}
 
-					var devParts [][]byte
+					var developerText string
 					if contentArray := item.Get("content"); contentArray.Exists() {
 						if contentArray.IsArray() {
 							var texts []string
@@ -206,24 +206,17 @@ func convertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte
 								}
 								return true
 							})
-							if len(texts) > 0 {
-								joined := strings.Join(texts, "\n")
-								if strings.TrimSpace(joined) != "" {
-									part := []byte(`{"text":""}`)
-									part, _ = ojson.SetBytes(part, "text", translatorcommon.SystemReminderText(joined))
-									devParts = append(devParts, part)
-								}
-							}
-						} else if contentArray.Type == ojson.String && contentArray.String() != "" {
-							text := contentArray.String()
-							if strings.TrimSpace(text) != "" {
-								part := []byte(`{"text":""}`)
-								part, _ = ojson.SetBytes(part, "text", translatorcommon.SystemReminderText(text))
-								devParts = append(devParts, part)
-							}
+							developerText = strings.Join(texts, "\n")
+						} else if contentArray.Type == ojson.String {
+							developerText = contentArray.String()
 						}
 					}
-					if len(devParts) > 0 {
+					if strings.TrimSpace(developerText) != "" {
+						reminder := translatorcommon.SystemReminderText(developerText)
+						origins.Record(reminder, translatorcommon.InstructionText)
+						part := ojson.NewDocString(`{}`)
+						_ = part.Set("text", reminder)
+						devParts := [][]byte{part.Bytes()}
 						if len(pendingFunctionCallIDs) > 0 {
 							pendingDeveloperParts = append(pendingDeveloperParts, devParts...)
 						} else {
@@ -333,8 +326,12 @@ func convertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte
 						switch contentType {
 						case "input_text", "output_text", "text":
 							if text := contentItem.Get("text"); text.Exists() {
-								partJSON = []byte(`{"text":""}`)
-								partJSON, _ = ojson.SetBytes(partJSON, "text", text.String())
+								if effRole == "user" {
+									origins.Record(text.String(), translatorcommon.UserText)
+								}
+								part := ojson.NewDocString(`{}`)
+								_ = part.Set("text", text.String())
+								partJSON = part.Bytes()
 								sendsContent = text.String() != ""
 							}
 						default:
@@ -369,9 +366,12 @@ func convertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte
 						}
 					}
 
-					part := []byte(`{"text":""}`)
-					part, _ = ojson.SetBytes(part, "text", contentArray.String())
-					contentItems = append(contentItems, geminiContent(effRole, [][]byte{part}))
+					part := ojson.NewDocString(`{}`)
+					_ = part.Set("text", contentArray.String())
+					if effRole == "user" {
+						origins.Record(contentArray.String(), translatorcommon.UserText)
+					}
+					contentItems = append(contentItems, geminiContent(effRole, [][]byte{part.Bytes()}))
 				}
 
 			case "function_call", "custom_tool_call":

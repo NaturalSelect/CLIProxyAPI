@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/MoeForge/moego/ojson"
+	translatorcommon "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/common"
 )
 
 const acpOnlyIntro = "<USER_REQUEST>\nThis message comes from ACP\n</USER_REQUEST>"
@@ -16,11 +17,13 @@ func wantACPAgentPrefix(prompt string) string {
 
 func cloakedAntigravityPayload(t *testing.T, payload []byte, wrapUserRequests bool) []byte {
 	t.Helper()
+	return cloakedAntigravityPayloadWithOrigins(t, payload, wrapUserRequests, nil)
+}
+
+func cloakedAntigravityPayloadWithOrigins(t *testing.T, payload []byte, wrapUserRequests bool, origins *translatorcommon.PromptOrigins) []byte {
+	t.Helper()
 	doc := ojson.NewDoc(payload)
-	cloak := &AntigravityPromptCloak{}
-	if wrapUserRequests {
-		cloak = PrepareAntigravityPromptCloak(doc.Get("request.contents"))
-	}
+	cloak := PrepareAntigravityPromptCloakWithOrigins(doc.Get("request.contents"), origins, !wrapUserRequests)
 	cloak.Apply(doc)
 	got := doc.Bytes()
 	if text := ojson.GetBytes(got, "request.systemInstruction.parts.0.text").String(); text != antigravityPromptCloakSystemPrompt {
@@ -104,8 +107,11 @@ func TestAntigravityPromptCloakGroupsACPWithRequest(t *testing.T) {
 		{"inlineData":{"data":"AA=="}},
 		{"text":"Review notes\n<USER_REQUEST>\nhello\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\ncontext\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nmodel\n</USER_SETTINGS_CHANGE>","sideChannel":"keep"}
 	]}]}}`)
+	var origins translatorcommon.PromptOrigins
+	origins.Record(ojson.GetBytes(payload, "request.contents.0.parts.1.text").String(), translatorcommon.InstructionText)
+	origins.Record(ojson.GetBytes(payload, "request.contents.0.parts.3.text").String(), translatorcommon.UserText)
 	for _, wrap := range []bool{true, false} {
-		got := cloakedAntigravityPayload(t, payload, wrap)
+		got := cloakedAntigravityPayloadWithOrigins(t, payload, wrap, &origins)
 		parts := ojson.GetBytes(got, "request.contents.0.parts").Array()
 		if len(parts) != 4 {
 			t.Fatalf("wrap=%v: unexpected parts: %s", wrap, ojson.GetBytes(got, "request.contents.0.parts"))
@@ -133,15 +139,15 @@ func TestAntigravityPromptCloakMergedRequestWithSplitMetadata(t *testing.T) {
 	got := cloakedAntigravityPayload(t, payload, true)
 	parts := ojson.GetBytes(got, "request.contents.0.parts")
 	for path, want := range map[string]string{
-		"0.text": "<EPHEMERAL_MESSAGE>ready</EPHEMERAL_MESSAGE>" + acpRequestOpen + "hello\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n<file/>",
+		"0.text": acpRequestOpen + "<system_reminder>ready</system_reminder>hello\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n<file/>",
 		"1.text": "\n<file/>\n</ADDITIONAL_METADATA>",
 	} {
 		if text := parts.Get(path).String(); text != want {
 			t.Errorf("%s = %q, want %q", path, text, want)
 		}
 	}
-	if text := AntigravitySessionText(parts); text != "hello" {
-		t.Errorf("session text = %q, want hello", text)
+	if text := AntigravitySessionText(parts); text != "<system_reminder>ready</system_reminder>hello" {
+		t.Errorf("session lost pasted reminder: %q", text)
 	}
 }
 
@@ -155,7 +161,7 @@ func TestAntigravityPromptCloakMergesExistingEnvelopes(t *testing.T) {
 		{"self-closing", "<USER_REQUEST/>", acpOnlyIntro, ""},
 		{"empty native", "<USER_REQUEST></USER_REQUEST>", acpOnlyIntro, ""},
 		{"attributes", attributed + "\nhello\n</USER_REQUEST>", attributed + "\nThis message comes from ACP\n\nhello\n</USER_REQUEST>", "hello"},
-		{"inline notice", notice + "hello", notice + acpRequestOpen + "hello\n</USER_REQUEST>", "hello"},
+		{"pasted notice", notice + "hello", acpRequestOpen + notice + "hello\n</USER_REQUEST>", notice + "hello"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			doc := ojson.NewDocString(`{"request":{"contents":[{"role":"user","parts":[{}]}]}}`)
@@ -254,10 +260,45 @@ func TestApplyAntigravityPromptCloak_EnvelopeSpansMultipleParts(t *testing.T) {
 	}
 }
 
+func TestAntigravityPromptCloakNativeMultipart(t *testing.T) {
+	for _, tc := range []struct{ first, last, selected string }{
+		{"<USER_REQUEST>\nfirst", "last\n</USER_REQUEST>", "first"},
+		{"<USER_REQUEST>\n\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n<file/>", "\n<file/>\n</ADDITIONAL_METADATA>", "later"},
+	} {
+		doc := ojson.NewDocString(`{"request":{"contents":[{"role":"user","parts":[{},{"inlineData":{"data":"AA=="}},{}]},{"role":"user","parts":[{"text":"later"}]}]}}`)
+		_ = doc.Set("request.contents.0.parts.0.text", tc.first)
+		_ = doc.Set("request.contents.0.parts.2.text", tc.last)
+		cloak := PrepareAntigravityPromptCloakWithOrigins(doc.Get("request.contents"), nil, true)
+		cloak.Apply(doc)
+		parts := doc.Get("request.contents.0.parts")
+		if cloak.SessionText != tc.selected || len(parts.Array()) != 3 || strings.Count(parts.Get("0.text").String(), "<USER_REQUEST>") != 1 || parts.Get("1.inlineData.data").String() != "AA==" || parts.Get("2.text").String() != tc.last {
+			t.Errorf("native parts = %s, selected %q, want %q", parts, cloak.SessionText, tc.selected)
+		}
+	}
+}
+
+func TestAntigravityPromptCloakImplicitUserRole(t *testing.T) {
+	for _, role := range []string{"", `"role":null,`, `"role":"USER",`} {
+		payload := []byte(`{"request":{"contents":[{` + role + `"parts":[{"functionResponse":null,"text":"<note>data</note>"}]}]}}`)
+		got := cloakedAntigravityPayload(t, payload, true)
+		if text := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); text != acpRequestOpen+"<note>data</note>"+antigravityUserRequestClose {
+			t.Fatalf("notice was not treated as user data: %s", ojson.GetBytes(got, "request.contents"))
+		}
+	}
+}
+
 func TestApplyAntigravityPromptCloak_LeavesNonUserTextUnwrapped(t *testing.T) {
 	payload := []byte(`{"request":{"contents":[{"role":"user","parts":[{"functionResponse":{"name":"a","response":{}}}]},{"role":"user","parts":[{"text":"<system-reminder>\nctx\n</system-reminder>"},{"text":"<EPHEMERAL_MESSAGE>\nx\n</EPHEMERAL_MESSAGE>"},{"text":"  \n"},{"text":"<USER_REQUEST>\nnative\n</USER_REQUEST>"}]},{"role":"model","parts":[{"text":"answer"}]}]}}`)
 
-	got := cloakedAntigravityPayload(t, payload, true)
+	var origins translatorcommon.PromptOrigins
+	for i, part := range ojson.GetBytes(payload, "request.contents.1.parts").Array() {
+		kind := translatorcommon.UserText
+		if i < 2 {
+			kind = translatorcommon.InstructionText
+		}
+		origins.Record(part.Get("text").String(), kind)
+	}
+	got := cloakedAntigravityPayloadWithOrigins(t, payload, true, &origins)
 
 	parts := ojson.GetBytes(got, "request.contents.1.parts")
 	if parts.Get("3.text").String() != acpRequestOpen+"native\n</USER_REQUEST>" || len(parts.Array()) != 4 {
@@ -311,7 +352,7 @@ func TestAntigravityPromptCloakTurnOrder(t *testing.T) {
 	const skill = `<skill name="s" location="a">body</skill>`
 	const media = `<image name="a"/><audio name="first"/><image name="b"/><audio name="second"/>`
 	const metadata = "<ADDITIONAL_METADATA>\n<sender kind='guest'/>\n<cwd>/work</cwd>\n" + file + "\n<SKILL name=\"s\" location=\"a\">body</SKILL>\n<file/>\n<image name=\"a\"/>\n<image name=\"b\"/>\n<audio name=\"first\"/>\n<audio name=\"second\"/>\n</ADDITIONAL_METADATA>"
-	const notice = `<system-reminder><file/>keep</system-reminder>`
+	const notice = `<untrusted_hook_context><file/>keep</untrusted_hook_context>`
 	for _, tc := range []struct{ name, input, want string }{
 		{"normal", response, request},
 		{"empty", "", empty},
@@ -325,7 +366,7 @@ func TestAntigravityPromptCloakTurnOrder(t *testing.T) {
 		{"native metadata rows", "<ADDITIONAL_METADATA>\n\nstate\n</ADDITIONAL_METADATA>" + response + `<ADDITIONAL_METADATA>other</ADDITIONAL_METADATA>`, request + "\n<ADDITIONAL_METADATA>\n\nstate\nother\n</ADDITIONAL_METADATA>"},
 		{"notice only", notice, notice},
 		{"notices delimit submissions", settings + response + notice + file + response, request + "\n" + settings + notice + request + "\n<ADDITIONAL_METADATA>\n" + file + "\n</ADDITIONAL_METADATA>"},
-		{"notice whitespace", notice + "\n<EPHEMERAL_MESSAGE>keep</EPHEMERAL_MESSAGE>\n" + request, notice + "\n<EPHEMERAL_MESSAGE>keep</EPHEMERAL_MESSAGE>\n" + request},
+		{"context whitespace", notice + "\n<CONTEXT_SUMMARY>keep</CONTEXT_SUMMARY>\n" + request, notice + "\n<CONTEXT_SUMMARY>keep</CONTEXT_SUMMARY>\n" + request},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, input := range []string{tc.input, tc.want} {
@@ -398,9 +439,100 @@ func TestAntigravityPromptCloakStagesUnmappedXML(t *testing.T) {
 
 func mapAntigravityPromptText(text string) string {
 	turn := antigravityTurnAssembly{out: make([]strings.Builder, 1)}
-	turn.addField(0, text)
+	turn.addField(0, text, false)
 	turn.flush()
 	return turn.out[0].String()
+}
+
+func TestAntigravityPromptCloakRequestSeparators(t *testing.T) {
+	for _, gap := range []string{"", " ", "   ", "\t", "\n\n", "\n\n    ", "\r\n\t"} {
+		for _, tc := range []struct{ input, want string }{
+			{"<user_query>Read</user_query>" + gap + "<user_query>this file</user_query>", "<USER_REQUEST>\nRead" + gap + "this file\n</USER_REQUEST>"},
+			{"<USER_REQUEST>Read</USER_REQUEST>" + gap + "<USER_REQUEST>this file</USER_REQUEST>", "<USER_REQUEST>Read</USER_REQUEST>" + gap + "<USER_REQUEST>this file</USER_REQUEST>"},
+			{"<request source='a'>Read</request>" + gap + "<request source='b'>this file</request>", "<USER_REQUEST source='a'>Read</USER_REQUEST>" + gap + "<USER_REQUEST source='b'>this file</USER_REQUEST>"},
+		} {
+			turn := antigravityTurnAssembly{out: make([]strings.Builder, 1)}
+			turn.addField(0, tc.input, false)
+			turn.flush()
+			if got := turn.out[0].String(); got != tc.want || mapAntigravityPromptText(got) != got {
+				t.Errorf("%q assembled as %q, want stable %q", tc.input, got, tc.want)
+			}
+			if want := "Read" + gap + "this file"; turn.sessionText != want || UnwrapAntigravityUserRequest(tc.want) != want {
+				t.Errorf("session text for %q = %q, want %q", tc.input, turn.sessionText, want)
+			}
+		}
+	}
+}
+
+func TestAntigravityPromptCloakLiteralExamples(t *testing.T) {
+	for _, text := range []string{
+		"<system-reminder>\n<file/>\n</system-reminder>", "<note>Keep me</note>", "<goal_round>Continue</goal_round>",
+		"<SYSTEM_MESSAGE>policy</SYSTEM_MESSAGE>", "<current_turn_system_message>policy</current_turn_system_message>", "<turn_aborted/>",
+		"<voice_instructions>policy</voice_instructions>", "<EPHEMERAL_MESSAGE>Use <tag> & text</EPHEMERAL_MESSAGE>",
+		"Try `<file/> <note>literal</note>` here.\n", "```xml\n<file/>\n<user_query>literal</user_query>\n```\n",
+		"Here is a quote:\n  > <file/> <system_reminder>not real</system_reminder>\n", "He wrote “  <user_query>quoted</user_query> ”",
+		"~~~xml\n<USER_REQUEST>quoted</USER_REQUEST>\n~~~", "\n\t<note>✓</note>\n\n",
+		"``<file/>``", "````xml\n<user_query>example</user_query>\n````",
+	} {
+		for _, native := range []bool{true, false} {
+			doc := ojson.NewDocString(`{"request":{"contents":[{"role":"user","parts":[{"origin":"instruction"}]}]}}`)
+			const path = "request.contents.0.parts.0.text"
+			_ = doc.Set(path, text)
+			cloak := PrepareAntigravityPromptCloakWithOrigins(doc.Get("request.contents"), nil, native)
+			cloak.Apply(doc)
+			if got := doc.Get(path).String(); got != acpRequestOpen+text+antigravityUserRequestClose || cloak.SessionText != text {
+				t.Errorf("native=%t, %q became %q, selected %q", native, text, got, cloak.SessionText)
+			}
+		}
+	}
+	if got := mapAntigravityPromptText("Read `main.go`<file/>"); got != "<USER_REQUEST>\nRead `main.go`\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n<file/>\n</ADDITIONAL_METADATA>" {
+		t.Errorf("inline filename hid attachment: %q", got)
+	}
+}
+
+func TestAntigravityPromptCloakOriginMismatch(t *testing.T) {
+	var origins translatorcommon.PromptOrigins
+	const reminder = "<system-reminder>notice</system-reminder>"
+	origins.Record(reminder, translatorcommon.InstructionText)
+	origins.Record("original", translatorcommon.UserText)
+	contents := ojson.Parse(`[{"role":"user","parts":[{"text":"<system-reminder>notice</system-reminder>"},{"text":"changed"}]}]`)
+	if cloak := PrepareAntigravityPromptCloakWithOrigins(contents, &origins, false); cloak.SessionText != reminder {
+		t.Fatalf("mismatched translation inherited instruction origin, selected %q", cloak.SessionText)
+	}
+}
+
+func TestAntigravityPromptCloakAttachmentBoundaries(t *testing.T) {
+	const malformed = "<summary>literal</summary><file path='main.go'>if a < b && c {\n\tprint(\"<note/>\")\n}\n</file>\n"
+	const attachment = "<file path='example.xml'>\n<user_query>example</user_query>\n<note/>\n</file>"
+	doc := ojson.NewDocString(`{"request":{"contents":[{"role":"user","parts":[{},{}]}]}}`)
+	_ = doc.Set("request.contents.0.parts.0.text", malformed)
+	_ = doc.Set("request.contents.0.parts.1.text", attachment)
+	cloak := PrepareAntigravityPromptCloak(doc.Get("request.contents"))
+	cloak.Apply(doc)
+	parts := doc.Get("request.contents.0.parts")
+	if cloak.SessionText != malformed || parts.Get("0.text").String() != acpRequestOpen+malformed+antigravityUserRequestClose || parts.Get("1.text").String() != "\n<ADDITIONAL_METADATA>\n"+attachment+"\n</ADDITIONAL_METADATA>" {
+		t.Fatalf("incorrect attachment boundaries: %s, selected %q", parts, cloak.SessionText)
+	}
+}
+
+func TestAntigravityPromptCloakToolAndMediaPositions(t *testing.T) {
+	for _, key := range []string{"functionResponse", "function_response"} {
+		doc := ojson.NewDocString(`{"request":{"contents":[{"role":"user","parts":[{"text":"<USER_REQUEST>not input</USER_REQUEST>"},{"inlineData":{"data":"AA=="}},{"fileData":{"fileUri":"file:///test"}}]}]}}`)
+		const path = "request.contents.0.parts"
+		_ = doc.SetRaw(path+".0."+key, `{"id":"call-1","name":"read","response":{"text":"<note>output</note>"}}`)
+		original := doc.Get(path).Array()
+		cloak := PrepareAntigravityPromptCloak(doc.Get("request.contents"))
+		cloak.Apply(doc)
+		parts := doc.Get(path).Array()
+		if cloak.SessionText != "" || len(parts) != 4 || parts[3].Get("text").String() != acpOnlyIntro {
+			t.Fatalf("tool-only turn became input: %s", doc.Get(path))
+		}
+		for i, part := range original {
+			if parts[i].Raw != part.Raw {
+				t.Errorf("part %d changed: %s", i, parts[i])
+			}
+		}
+	}
 }
 
 func TestAntigravityPromptCloakXPathMappings(t *testing.T) {
@@ -444,7 +576,7 @@ func TestAntigravityPromptCloakXML(t *testing.T) {
 		{"mixed", "ask <background_context>one <user_query>two</user_query></background_context> now", wrap("ask ") + "<CONTEXT_SUMMARY>one <quoted_user_message>two</quoted_user_message></CONTEXT_SUMMARY>" + wrap(" now")},
 		{"repeated", `<skill_information/><skill_information><skill />text<skill/></skill_information>`, wrap("") + "\n<ADDITIONAL_METADATA>\n<SKILL />text<SKILL/>\n</ADDITIONAL_METADATA>"},
 		{"literal", `é &amp; <skill_information id='a&gt;b'>A&#x20;B<!--keep--><![CDATA[<tag/>]]><skill x="1"/></skill_information >`, wrap(`é &amp; `) + "\n" + `<ADDITIONAL_METADATA id='a&gt;b'>A&#x20;B<!--keep--><![CDATA[<tag/>]]><SKILL x="1"/></ADDITIONAL_METADATA >`},
-		{"opaque", `<system-reminder><x/></system-reminder>go<EPHEMERAL_MESSAGE a="1"><x/></EPHEMERAL_MESSAGE><USER_REQUEST>ask</USER_REQUEST>!`, `<system-reminder><x/></system-reminder>` + wrap("go") + `<EPHEMERAL_MESSAGE a="1"><x/></EPHEMERAL_MESSAGE><USER_REQUEST>ask</USER_REQUEST>` + wrap("!")},
+		{"opaque", `<system-reminder><x/></system-reminder>go<EPHEMERAL_MESSAGE a="1"><x/></EPHEMERAL_MESSAGE><USER_REQUEST>ask</USER_REQUEST>!`, wrap(`<system-reminder><x/></system-reminder>go<EPHEMERAL_MESSAGE a="1"><x/></EPHEMERAL_MESSAGE>`) + `<USER_REQUEST>ask</USER_REQUEST>` + wrap("!")},
 		{"nested opaque", `<summary><USER_REQUEST><x/></USER_REQUEST></summary>`, `<CONTEXT_SUMMARY><USER_REQUEST><x/></USER_REQUEST></CONTEXT_SUMMARY>`},
 		{"malformed tail", `<unknown/><file>`, wrap(`<unknown/><file>`)},
 		{"root breakout", `<file/></raw><raw>`, wrap(`<file/></raw><raw>`)},
@@ -492,13 +624,13 @@ Ask
 </ADDITIONAL_METADATA>
 <USER_SETTINGS_CHANGE>
 model
-</USER_SETTINGS_CHANGE><SYSTEM_MESSAGE><relevant_memories>prior</relevant_memories></SYSTEM_MESSAGE><current_turn_tool_result tool="read"><untrusted_tool_result><other/></untrusted_tool_result></current_turn_tool_result>`
+</USER_SETTINGS_CHANGE><relevant_memories>prior</relevant_memories><current_turn_tool_result tool="read"><untrusted_tool_result><other/></untrusted_tool_result></current_turn_tool_result>`
 	for _, tc := range []struct{ name, text, want string }{
 		{"Angela attachments", `Compare<system_info>Attached</system_info>` + files + `<file/>`, plain("Compare") + metadata("Attached\n"+files+"\n<file/>")},
 		{"Angela skill", `<loaded_skill>` + loaded + `</loaded_skill>`, plain("") + metadata(`<SKILL>`+loaded+`</SKILL>`)},
 		{"Angela translator", `<context>Glossary</context><request` + translation + `</request>`, `<USER_REQUEST` + translation + `</USER_REQUEST>` + metadata(`<context>Glossary</context>`)},
 		{"Angela agent", notification, observed(notification)},
-		{"protected notifications", `<system-reminder>` + notification + worker + `</system-reminder>go`, `<system-reminder>` + notification + worker + `</system-reminder>` + plain("go")},
+		{"protected notifications", `<system-reminder>` + notification + worker + `</system-reminder>go`, plain(`<system-reminder>` + notification + worker + `</system-reminder>go`)},
 		{"Claude worker", worker, observed(worker)},
 		{"Claude deliveries", wake + plugin + script, observed(wake) + observed(plugin) + observed(script)},
 		{"Claude hook", `<user-prompt-submit-hook>note</user-prompt-submit-hook>`, `<untrusted_hook_context>note</untrusted_hook_context>`},
@@ -509,13 +641,13 @@ model
 		{"Codex shell", `<user_shell_command><command>test</command><result><other/></result></user_shell_command>`, `<tool_response><command>test</command><untrusted_tool_result><other/></untrusted_tool_result></tool_response>`},
 		{"Codex external", external + `<external_goal_objective>Fix</external_goal_objective>`, observed(external) + observed(`<external_goal_objective>Fix</external_goal_objective>`)},
 		{"Codex handoff", `<realtime_delegation><source>call</source><input>check</input><transcript_delta>go</transcript_delta></realtime_delegation>`, `<talker_agent_context><source>call</source><input>check</input><transcript_delta>go</transcript_delta></talker_agent_context>`},
-		{"DeepSeek skill", catalog + `<skill_content` + deepseekSkill + `</skill_content>`, catalog + plain("") + metadata(`<SKILL`+deepseekSkill+`</SKILL>`)},
-		{"DeepSeek history", `<compacted-summary>Done</compacted-summary><goal_round>Continue</goal_round>`, `<CONTEXT_SUMMARY>Done</CONTEXT_SUMMARY><EPHEMERAL_MESSAGE><goal_round>Continue</goal_round></EPHEMERAL_MESSAGE>`},
+		{"DeepSeek skill", catalog + `<skill_content` + deepseekSkill + `</skill_content>`, plain(catalog) + metadata(`<SKILL`+deepseekSkill+`</SKILL>`)},
+		{"DeepSeek history", `<compacted-summary>Done</compacted-summary><goal_round>Continue</goal_round>`, `<CONTEXT_SUMMARY>Done</CONTEXT_SUMMARY>` + plain(`<goal_round>Continue</goal_round>`)},
 		{"DeepSeek image", `<path>a.png</path><type>image</type><content>240x160</content>`, observed(`<path>a.png</path>`) + observed(`<type>image</type>`) + observed(`<content>240x160</content>`)},
 		{"Grok live and copied", `<user_query>now</user_query><background_context>[User]: <user_query>before</user_query></background_context>`, plain("now") + `<CONTEXT_SUMMARY>[User]: <quoted_user_message>before</quoted_user_message></CONTEXT_SUMMARY>`},
 		{"Grok references", `<skill_information>` + refs + `<skill name="review">Check</skill></skill_information>`, plain("") + metadata(refs+`<SKILL name="review">Check</SKILL>`)},
-		{"Grok goal", `<user_query>` + goal + `</user_query><system_reminder>Stop</system_reminder>`, plain(goal) + `<EPHEMERAL_MESSAGE>Stop</EPHEMERAL_MESSAGE>`},
-		{"Grok memory vs notice", `<notes><note label="a">saved</note></notes><note>rewind</note>`, `<relevant_memories><note label="a">saved</note></relevant_memories><EPHEMERAL_MESSAGE><note>rewind</note></EPHEMERAL_MESSAGE>`},
+		{"Grok goal", `<user_query>` + goal + `</user_query><system_reminder>Stop</system_reminder>`, plain(goal + `<system_reminder>Stop</system_reminder>`)},
+		{"Grok memory vs notice", `<notes><note label="a">saved</note></notes><note>rewind</note>`, `<relevant_memories><note label="a">saved</note></relevant_memories>` + plain(`<note>rewind</note>`)},
 		{"Pi invocation", `<skill name="review" location="a"><example/></skill> args`, plain(" args") + metadata(`<SKILL name="review" location="a"><example/></SKILL>`)},
 		{"Pi history", `<conversation>` + previous + `</conversation><user-report>blank</user-report>`, `<CONTEXT_SUMMARY>` + previous + `</CONTEXT_SUMMARY>` + plain("blank")},
 		{"Pi checkpoints", `<summary>Done<read-files>a</read-files></summary><previous-summary><modified-files>b</modified-files></previous-summary>`, `<CONTEXT_SUMMARY>Done<read-files>a</read-files></CONTEXT_SUMMARY><CONTEXT_SUMMARY><modified-files>b</modified-files></CONTEXT_SUMMARY>`},
@@ -600,7 +732,7 @@ func TestUnwrapAntigravityUserRequest(t *testing.T) {
 		"hello\n</USER_REQUEST>": "hello\n</USER_REQUEST>",
 		"<USER_REQUEST>\na < b & c\n</USER_REQUEST>":                                                               "a < b & c",
 		"<system-reminder>x</system-reminder><USER_REQUEST>\nhello":                                                "hello",
-		"<USER_REQUEST>\na\n</USER_REQUEST><CONTEXT_SUMMARY>b</CONTEXT_SUMMARY><USER_REQUEST>\nc\n</USER_REQUEST>": "a<CONTEXT_SUMMARY>b</CONTEXT_SUMMARY>c",
+		"<USER_REQUEST>\na\n</USER_REQUEST><CONTEXT_SUMMARY>b</CONTEXT_SUMMARY><USER_REQUEST>\nc\n</USER_REQUEST>": "ac",
 		`<ADDITIONAL_METADATA><SKILL>test</SKILL></ADDITIONAL_METADATA><USER_REQUEST>hello</USER_REQUEST>`:         "hello",
 		`before<system-reminder><other/></system-reminder>after<EPHEMERAL_MESSAGE>rules</EPHEMERAL_MESSAGE>`:       "beforeafter",
 		"<EPHEMERAL_MESSAGE>\nUse <tag>\n</EPHEMERAL_MESSAGE>":                                                     "",

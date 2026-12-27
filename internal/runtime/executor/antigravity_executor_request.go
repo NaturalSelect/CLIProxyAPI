@@ -23,6 +23,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	antigravitygemini "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/antigravity/gemini"
+	translatorcommon "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/common"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/auth/antigravityhttp"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -40,9 +41,10 @@ type antigravityRequestOptions struct {
 	nativeSafetyCategories bool
 	crossAccountFailover   bool
 	isNativeContinuation   bool
+	promptCloak            *helps.AntigravityPromptCloak
 }
 
-func withAntigravityRequestOptions(ctx context.Context, opts cliproxyexecutor.Options, req cliproxyexecutor.Request) context.Context {
+func withAntigravityRequestOptions(ctx context.Context, opts cliproxyexecutor.Options, req cliproxyexecutor.Request, cloak *helps.AntigravityPromptCloak) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -63,6 +65,7 @@ func withAntigravityRequestOptions(ctx context.Context, opts cliproxyexecutor.Op
 		nativeSafetyCategories: opts.SourceFormat == sdktranslator.FormatAntigravity && opts.AntigravityNativeSafetyEnums,
 		crossAccountFailover:   isAntigravityCrossAccountFailover(opts, req),
 		isNativeContinuation:   isNativeContinuation,
+		promptCloak:            cloak,
 	})
 }
 
@@ -115,14 +118,15 @@ func antigravityPayloadHasUsageMetadata(raw []byte) bool {
 }
 
 type antigravityPreparedRequest struct {
-	model              helps.AntigravityRequestModel
-	auth               *cliproxyauth.Auth
-	token              string
-	originalPayload    []byte
-	originalTranslated []byte
-	translated         []byte
-	promptCloak        *helps.AntigravityPromptCloak
-	cooldownRejected   bool
+	model               helps.AntigravityRequestModel
+	auth                *cliproxyauth.Auth
+	token               string
+	originalPayload     []byte
+	originalTranslated  []byte
+	translated          []byte
+	promptCloak         *helps.AntigravityPromptCloak
+	compactContinuation bool
+	cooldownRejected    bool
 }
 
 func (e *AntigravityExecutor) prepareAntigravityRequest(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, baseModel string, stream, countTokens bool) (antigravityPreparedRequest, error) {
@@ -143,7 +147,7 @@ func (e *AntigravityExecutor) prepareAntigravityRequest(ctx context.Context, aut
 		}
 		return err
 	}
-	translatePayload := func(credential *cliproxyauth.Auth) error {
+	translatePayload := func(credential *cliproxyauth.Auth, origins *translatorcommon.PromptOrigins) error {
 		translateCtx := cache.WithSignatureCacheScope(ctx, antigravitySignatureCacheScope(credential))
 		model := helps.SelectAntigravityRequestModel(translateCtx, e.cfg, credential, req.Model, baseModel, from.String(), source, countTokens)
 		if model.ID != baseModel {
@@ -175,10 +179,14 @@ func (e *AntigravityExecutor) prepareAntigravityRequest(ctx context.Context, aut
 		}
 		if !countTokens && (from == sdktranslator.FormatGemini || from == sdktranslator.FormatAntigravity) {
 			if compact, ok := helps.BuildCompactAntigravityContinuationPayload(original, model.ID); ok {
+				prepared.compactContinuation = true
 				prepared.translated = compact
 				prepared.originalTranslated = append([]byte(nil), compact...)
 				return nil
 			}
+		}
+		if origins != nil {
+			translateCtx = translatorcommon.WithPromptOrigins(translateCtx, origins)
 		}
 		translateCtx = helps.WithPayloadRequestPath(translateCtx, helps.PayloadRequestPath(opts))
 		envelope := sdktranslator.RequestEnvelope{Format: from, Model: model.ID, Body: original, Stream: stream, ModelInfo: model.TranslationModelInfo(req, baseModel, from)}
@@ -196,10 +204,18 @@ func (e *AntigravityExecutor) prepareAntigravityRequest(ctx context.Context, aut
 		return errTranslate
 	}
 	translate := func(credential *cliproxyauth.Auth) error {
-		if errTranslate := translatePayload(credential); errTranslate != nil {
+		prepared.compactContinuation, prepared.promptCloak = false, nil
+		var origins *translatorcommon.PromptOrigins
+		if e.cfg != nil && e.cfg.Antigravity.PromptCloak {
+			origins = &translatorcommon.PromptOrigins{}
+		}
+		if errTranslate := translatePayload(credential, origins); errTranslate != nil {
 			return errTranslate
 		}
-		prepared.promptCloak = e.preparePromptCloak(prepared.translated, opts.Headers)
+		if origins != nil && !prepared.compactContinuation {
+			contents := ojson.GetBytesNoCopy(prepared.translated, "request.contents")
+			prepared.promptCloak = helps.PrepareAntigravityPromptCloakWithOrigins(contents, origins, helps.IsAntigravityClientUserAgent(opts.Headers.Get("User-Agent")))
+		}
 		return nil
 	}
 	// A translation refusal must precede token refresh and any upstream request.
@@ -743,7 +759,7 @@ func (e *AntigravityExecutor) buildRequestForModelDocRouted(
 	// rather than overwritten by freshly generated defaults.
 	helps.CanonicalizeAntigravitySessionIDDoc(doc)
 	helps.CanonicalizeAntigravityLabelsDoc(doc)
-	isAgent := geminiToAntigravityDocForAuthWithFailover(doc, selection, projectID, auth, reqOpts.preserveSafetySettings, reqOpts.crossAccountFailover, e.cfg != nil && e.cfg.Antigravity.StrictHubEnvelope, derivedSessionIDs...)
+	isAgent := geminiToAntigravityDocForAuthWithOptions(doc, selection, projectID, auth, reqOpts, e.cfg != nil && e.cfg.Antigravity.StrictHubEnvelope, derivedSessionIDs...)
 	if useAICode {
 		if !reqOpts.preserveSafetySettings {
 			_ = doc.Delete("request.safety_settings")
@@ -1952,14 +1968,11 @@ func antigravitySignatureCacheScope(auth *cliproxyauth.Auth) string {
 // geminiToAntigravityDocForAuth builds the upstream envelope and reports whether
 // it used the agent protocol.
 func geminiToAntigravityDocForAuth(doc *ojson.Doc, selection cliproxyauth.AntigravityModelSelection, projectID string, auth *cliproxyauth.Auth, derivedSessionIDs ...string) bool {
-	return geminiToAntigravityDocForAuthWithOptions(doc, selection, projectID, auth, false, derivedSessionIDs...)
+	return geminiToAntigravityDocForAuthWithOptions(doc, selection, projectID, auth, antigravityRequestOptions{}, false, derivedSessionIDs...)
 }
 
-func geminiToAntigravityDocForAuthWithOptions(doc *ojson.Doc, selection cliproxyauth.AntigravityModelSelection, projectID string, auth *cliproxyauth.Auth, preserveSafetySettings bool, derivedSessionIDs ...string) bool {
-	return geminiToAntigravityDocForAuthWithFailover(doc, selection, projectID, auth, preserveSafetySettings, false, false, derivedSessionIDs...)
-}
-
-func geminiToAntigravityDocForAuthWithFailover(doc *ojson.Doc, selection cliproxyauth.AntigravityModelSelection, projectID string, auth *cliproxyauth.Auth, preserveSafetySettings, crossAccountFailover, strict bool, derivedSessionIDs ...string) bool {
+func geminiToAntigravityDocForAuthWithOptions(doc *ojson.Doc, selection cliproxyauth.AntigravityModelSelection, projectID string, auth *cliproxyauth.Auth, opts antigravityRequestOptions, strict bool, derivedSessionIDs ...string) bool {
+	crossAccountFailover := opts.crossAccountFailover
 	if doc == nil {
 		return false
 	}
@@ -2110,12 +2123,14 @@ func geminiToAntigravityDocForAuthWithFailover(doc *ojson.Doc, selection cliprox
 				}
 				contents.ForEach(func(_, turn ojson.Result) bool {
 					role := turn.Get("role")
-					if isAntigravityUserTurnRole(role) && turn.Get("parts").IsArray() {
+					if translatorcommon.IsAntigravityUserTurnRole(role) && turn.Get("parts").IsArray() {
 						sessionID = helps.HashAntigravitySessionID([]byte(fmt.Sprintf("strict:%q/%s", authID, turn.Get("parts").Raw)))
 						return false
 					}
 					return true
 				})
+			} else if opts.promptCloak != nil {
+				sessionID = generateAntigravityContentSessionID(opts.promptCloak.SessionText, authID)
 			}
 			if sessionID == "" {
 				sessionID = generateStableSessionIDDocForAuth(doc, authID)
@@ -2156,7 +2171,7 @@ func geminiToAntigravityDocForAuthWithFailover(doc *ojson.Doc, selection cliprox
 			}
 		}
 	}
-	if !preserveSafetySettings {
+	if !opts.preserveSafetySettings {
 		_ = doc.Delete("request.safetySettings")
 		_ = doc.Delete("request.safety_settings")
 	}
@@ -2242,17 +2257,6 @@ func generateStableSessionID(payload []byte) string {
 	return generateStableSessionIDFromContents(contents)
 }
 
-func isAntigravityUserTurnRole(role ojson.Result) bool {
-	if !role.Exists() || role.Type == ojson.Null {
-		return true
-	}
-	if role.Type != ojson.String {
-		return false
-	}
-	trimmed := strings.TrimSpace(role.Str)
-	return trimmed == "" || strings.EqualFold(trimmed, "user")
-}
-
 func generateStableSessionIDDoc(doc *ojson.Doc) string {
 	return generateStableSessionIDDocForAuth(doc, "")
 }
@@ -2276,32 +2280,25 @@ func generateStableSessionIDFromContentsForAuth(contents ojson.Result, authID st
 	if !contents.IsArray() {
 		return generateSessionID()
 	}
-
-	authID = strings.TrimSpace(authID)
-	stableID := ""
+	var text string
 	contents.ForEach(func(_, content ojson.Result) bool {
-		if content.Get("role").String() != "user" {
-			return true
+		if content.Get("role").String() == "user" {
+			text = helps.AntigravitySessionText(content.Get("parts"))
 		}
-		text := helps.AntigravitySessionText(content.Get("parts"))
-		if text == "" {
-			return true
-		}
-		var hashInput []byte
-		if authID != "" {
-			// Place variable text and authID before the fixed domain suffix so trailing-byte
-			// changes avalanche into the sign bit of FNV-1a.
-			hashInput = []byte(text + "\x00" + authID + "\x00cli-proxy-api:antigravity:content-session")
-		} else {
-			hashInput = []byte(text)
-		}
-		stableID = helps.HashAntigravitySessionID(hashInput)
-		return false
+		return text == ""
 	})
-	if stableID != "" {
-		return stableID
+	return generateAntigravityContentSessionID(text, authID)
+}
+
+func generateAntigravityContentSessionID(text, authID string) string {
+	if text == "" {
+		return generateSessionID()
 	}
-	return generateSessionID()
+	if authID = strings.TrimSpace(authID); authID != "" {
+		// NOTE: Keep the fixed suffix last so trailing-byte changes avalanche into the FNV-1a sign bit.
+		text += "\x00" + authID + "\x00cli-proxy-api:antigravity:content-session"
+	}
+	return helps.HashAntigravitySessionID([]byte(text))
 }
 
 func antigravityRequestedMaxOutputTokensDoc(doc *ojson.Doc) (int, bool) {

@@ -113,7 +113,8 @@ func (h *Handler) ConfigV8(c *gin.Context) {
 	}
 	var rootUpdate []byte
 	before := cloneConfigV8Node(root)
-	config.ProjectV8ConfigAliases(root, strings.Join(parts, "."), true)
+	configPath := strings.Join(parts, ".")
+	config.ProjectV8ConfigAliases(root, configPath, c.Request.Method != http.MethodPatch)
 	if c.Request.Method == http.MethodDelete {
 		if len(parts) == 0 {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "cannot_delete_config"})
@@ -154,6 +155,8 @@ func (h *Handler) ConfigV8(c *gin.Context) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_config", "message": err.Error()})
 				return
 			}
+		} else if c.Request.Method == http.MethodPatch {
+			config.NormalizeV8ConfigPatchAliases(update.Content[0], configPath)
 		}
 		// Paths identify YAML keys, never array indexes. Lists are replaced whole.
 		dst := root

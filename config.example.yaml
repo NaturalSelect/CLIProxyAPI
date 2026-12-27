@@ -1421,20 +1421,25 @@ oauth:
     # Antigravity provider behavior.
     antigravity:
       # identity-confuse: false       # optional: prepend the native Antigravity identity to the system instruction
-      # prompt-cloak: false           # optional: replace the system instruction text with the built-in Antigravity prompt.
+      # prompt-cloak: false           # Opt in to replacing the system instruction with the built-in Antigravity prompt.
+                                    # Compact continuations without contents skip both prompt-cloak and identity-confuse.
                                     # The first <USER_REQUEST> starts with the ACP introduction, followed by a blank line
                                     # and the user's text in the same block. Leading notices and review prose stay outside.
                                     # Only nonblank original instructions add the role guidance and an unobfuscated <agent> block.
+                                    # This moves them into user text. Enforce mandatory application policy outside the cloak.
                                     # Each text field is parsed separately. Ordinary input follows Antigravity order: rendered
                                     # review prose, <USER_REQUEST> (even for an empty response), then optional combined
                                     # <ADDITIONAL_METADATA> and <USER_SETTINGS_CHANGE>. Media keep their original positions.
-                                    # Reminders, history and tool results stay separate. Malformed XML is plain text for that field.
+                                    # Translator-generated reminders from system or developer messages stay separate, as do
+                                    # history and tool results. Pasted notice tags are user data, not runtime instructions.
+                                    # Prefer structured attachments for code. A malformed XML field stays literal in its entirety.
+                                    # Raw markup cannot reliably distinguish examples from real attachments or enforce policy.
                                     # Case-sensitive paths map Angela, Claude Code, Codex, DeepSeek Harness, Grok Build and Pi
                                     # requests, metadata, skills, history and results to Antigravity blocks. For example,
                                     # <user_query> is a request at the top level but quoted history inside <background_context>.
                                     # Unmapped XML stays verbatim inside <USER_REQUEST> or its mapped parent. Tags inside
                                     # an unmapped element, file or other opaque block are not interpreted separately.
-                                    # User-Agents starting with "antigravity" skip user text mapping and wrapping.
+                                    # An "antigravity" User-Agent keeps ordinary native text as supplied. It does not authorize notices.
       # sensitive-words:              # optional: words to obfuscate with combining grapheme joiners (U+034F) in system instructions
       #   - "API"
       #   - "proxy"
@@ -1632,6 +1637,9 @@ plugins:
 # To deliberately use an old field again, remove its corresponding new field first.
 # Antigravity accepts system-reminder in either layout and writes prompt-cloak on save.
 # Within the same block, prompt-cloak takes precedence even when set to false.
+# The OAuth provider setting takes precedence over the global Antigravity setting.
+# Breaking SDK change: replace AntigravityConfig.SystemReminder with AntigravityConfig.PromptCloak.
+# For direct SDK JSON decoding, replace "system-reminder" with "prompt-cloak". The old JSON key is ignored.
 # Client keys moved from the old api-keys list to access.api-keys; the new root
 # api-keys is reserved for provider groups. These cannot share one YAML key.
 #

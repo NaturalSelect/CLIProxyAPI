@@ -73,6 +73,22 @@ func readAntigravityPromptElements(text string) []*antigravityPromptElement {
 	}
 }
 
+// NOTE: Quoted examples are data. Inspect only the gaps outside opaque XML subtrees.
+func antigravityLiteralExample(text string, elements []*antigravityPromptElement) bool {
+	pos := 0
+	for _, element := range elements {
+		gap := text[pos:element.start]
+		line := strings.TrimSpace(gap[strings.LastIndexByte(gap, '\n')+1:])
+		if strings.Count(gap, "`")%2 != 0 || strings.Contains(gap, "``") || strings.Contains(gap, "~~~") ||
+			strings.HasPrefix(line, ">") || strings.Count(line, `"`)%2 != 0 || strings.HasSuffix(line, "'") ||
+			strings.HasSuffix(line, "“") || strings.HasSuffix(line, "‘") {
+			return true
+		}
+		pos = element.end
+	}
+	return false
+}
+
 // NOTE: Stop at the first top-level request. Its body may span parts or contain literal, malformed markup.
 func antigravityRequestBodyOffset(text string) int {
 	if strings.HasPrefix(text, antigravityUserRequestTag) {

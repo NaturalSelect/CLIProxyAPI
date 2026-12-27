@@ -51,9 +51,9 @@ func shouldBuildAntigravityResponsesWebSearchRequest(model string, payload []byt
 		AllowsResponsesWebSearchToolChoice(root)
 }
 
-func buildAntigravityResponsesWebSearchRequest(model string, payload []byte, stream bool) ([]byte, error) {
+func buildAntigravityResponsesWebSearchRequest(model string, payload []byte, stream bool, origins *translatorcommon.PromptOrigins) ([]byte, error) {
 	includedDomains := ExtractResponsesWebSearchAllowedDomains(util.ParseGJSONBytesNoCopy(payload))
-	rawJSON, errConvert := ConvertOpenAIResponsesRequestToGemini(model, payload, stream)
+	rawJSON, errConvert := ConvertOpenAIResponsesRequestToGeminiWithOrigins(model, payload, stream, origins)
 	if errConvert != nil {
 		return rawJSON, errConvert
 	}
@@ -144,13 +144,14 @@ func ConvertOpenAIResponsesRequestToAntigravity(modelName string, inputRawJSON [
 
 // ConvertOpenAIResponsesRequestEnvelopeToAntigravity translates an OpenAI Responses
 // request and consumes request-scoped model capabilities from the envelope.
-func ConvertOpenAIResponsesRequestEnvelopeToAntigravity(_ context.Context, req sdktranslator.RequestEnvelope) sdktranslator.RequestEnvelope {
+func ConvertOpenAIResponsesRequestEnvelopeToAntigravity(ctx context.Context, req sdktranslator.RequestEnvelope) sdktranslator.RequestEnvelope {
+	origins := translatorcommon.PromptOriginsFromContext(ctx)
 	if shouldBuildAntigravityResponsesWebSearchRequest(req.Model, req.Body, req.ModelInfo) {
-		req.Body, req.Err = buildAntigravityResponsesWebSearchRequest(req.Model, req.Body, req.Stream)
+		req.Body, req.Err = buildAntigravityResponsesWebSearchRequest(req.Model, req.Body, req.Stream, origins)
 		return req
 	}
 	inputRawJSON := req.Body
-	req.Body, req.Err = ConvertOpenAIResponsesRequestToGemini(req.Model, req.Body, req.Stream)
+	req.Body, req.Err = ConvertOpenAIResponsesRequestToGeminiWithOrigins(req.Model, req.Body, req.Stream, origins)
 	if req.Err != nil {
 		return req
 	}

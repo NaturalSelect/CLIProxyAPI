@@ -363,6 +363,7 @@ func convertClaudeRequestToAntigravityWithWebSearchContext(ctx context.Context, 
 	// Claude's tool_result references tool_use by ID; Gemini requires functionResponse.name.
 	toolNameByID := make(map[string]string)
 	var pendingToolUseIDs []string
+	origins := translatorcommon.PromptOriginsFromContext(ctx)
 
 	messagesResult := ojson.GetBytesNoCopy(rawJSON, "messages")
 	if messagesResult.IsArray() {
@@ -408,9 +409,10 @@ func convertClaudeRequestToAntigravityWithWebSearchContext(ctx context.Context, 
 			contentsResult := messageResult.Get("content")
 			if originalRole == "system" || originalRole == "developer" {
 				if reminderText, ok := translatorcommon.ClaudeMessageSystemReminderText(contentsResult); ok {
-					partJSON := []byte(`{}`)
-					partJSON, _ = ojson.SetBytes(partJSON, "text", reminderText)
-					partItems = append(partItems, partJSON)
+					origins.Record(reminderText, translatorcommon.InstructionText)
+					partDoc := ojson.NewDocString(`{}`)
+					_ = partDoc.Set("text", reminderText)
+					partItems = append(partItems, partDoc.Bytes())
 					contentItems = append(contentItems, antigravityClaudeContent(role, partItems))
 				}
 				continue
@@ -566,6 +568,9 @@ func convertClaudeRequestToAntigravityWithWebSearchContext(ctx context.Context, 
 						}
 						partDoc := ojson.NewDoc([]byte(`{}`))
 						_ = partDoc.Set("text", prompt)
+						if role == "user" {
+							origins.Record(prompt, translatorcommon.UserText)
+						}
 						if pendingDetachedSignature != "" {
 							if pendingDetachedTargetKind == "" || pendingDetachedTargetKind == geminiClaudeCarrierAny || pendingDetachedTargetKind == geminiClaudeCarrierText {
 								_ = partDoc.Set("thoughtSignature", pendingDetachedSignature)
@@ -743,6 +748,9 @@ func convertClaudeRequestToAntigravityWithWebSearchContext(ctx context.Context, 
 						}
 					} else if contentTypeResult.Type == ojson.String && (contentTypeResult.String() == "document" || contentTypeResult.String() == "container_upload") {
 						emitAntigravityText := func(text string) {
+							if role == "user" {
+								origins.Record(text, translatorcommon.DocumentText)
+							}
 							partDoc := ojson.NewDoc([]byte(`{}`))
 							_ = partDoc.Set("text", text)
 							if pendingDetachedSignature != "" {
@@ -835,6 +843,9 @@ func convertClaudeRequestToAntigravityWithWebSearchContext(ctx context.Context, 
 				contentItems = append(contentItems, clientContentJSON)
 			} else if contentsResult.Type == ojson.String {
 				if prompt := contentsResult.String(); prompt != "" {
+					if role == "user" {
+						origins.Record(prompt, translatorcommon.UserText)
+					}
 					partDoc := ojson.NewDoc([]byte(`{}`))
 					_ = partDoc.Set("text", prompt)
 					contentItems = append(contentItems, antigravityClaudeContent(role, [][]byte{partDoc.Bytes()}))

@@ -8,6 +8,7 @@ import (
 
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
+	translatorcommon "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/common"
 )
 
 //go:embed antigravity_prompt_cloak.txt
@@ -28,30 +29,48 @@ const (
 )
 
 type AntigravityPromptCloak struct {
-	edits []antigravityPromptEdit
+	edits       []antigravityPromptEdit
+	SessionText string
 }
 
 type antigravityPromptEdit struct{ path, text string }
 
 // NOTE: Stage edits without changing the translated source used by payload rules.
 func PrepareAntigravityPromptCloak(contents ojson.Result) *AntigravityPromptCloak {
+	return PrepareAntigravityPromptCloakWithOrigins(contents, nil, false)
+}
+
+func PrepareAntigravityPromptCloakWithOrigins(contents ojson.Result, origins *translatorcommon.PromptOrigins, native bool) *AntigravityPromptCloak {
 	cloak := &AntigravityPromptCloak{}
+	matched := origins.Match(contents)
 	for idx, turn := range contents.Array() {
-		if turn.Get("role").String() != "user" {
+		if !translatorcommon.IsAntigravityUserTurnRole(turn.Get("role")) {
 			continue
 		}
 		parts := turn.Get("parts").Array()
-		assembly := antigravityTurnAssembly{out: make([]strings.Builder, len(parts))}
+		assembly := antigravityTurnAssembly{out: make([]strings.Builder, len(parts)), sessionText: cloak.SessionText}
 		fields := make([]string, len(parts))
 		for i, part := range parts {
-			if part.Get("functionResponse").Exists() || part.Get("function_response").Exists() {
+			if isAntigravityFunctionResponse(part) {
 				assembly.flush()
 				continue
 			}
 			if text := part.Get("text"); text.Type == ojson.String {
 				fields[i] = text.String()
-				assembly.addField(i, fields[i])
+				switch matched[[2]int{idx, i}] {
+				case translatorcommon.InstructionText:
+					assembly.flush()
+					assembly.out[i].WriteString(fields[i])
+				case translatorcommon.DocumentText:
+					assembly.add(i, antigravityInputEntry{antigravityReference, "ADDITIONAL_METADATA", fields[i]})
+				default:
+					assembly.addField(i, fields[i], native)
+				}
 			}
+		}
+		cloak.SessionText = assembly.sessionText
+		if cloak.SessionText == "" {
+			cloak.SessionText = assembly.contextFields.pending.String()
 		}
 		assembly.flush()
 		for i, original := range fields {
@@ -112,33 +131,49 @@ func IsAntigravityClientUserAgent(userAgent string) bool {
 	return len(value) >= len(prefix) && strings.EqualFold(value[:len(prefix)], prefix)
 }
 
+func isAntigravityFunctionResponse(part ojson.Result) bool {
+	return translatorcommon.GeminiPartFunctionResponse(part).Exists()
+}
+
 // NOTE: Hash the first substantive text part as before, but finish split context blocks before stripping them.
 func AntigravitySessionText(parts ojson.Result) string {
-	var pending strings.Builder
-	var closing string
+	var fields antigravityContextFields
 	for _, part := range parts.Array() {
+		if isAntigravityFunctionResponse(part) {
+			continue
+		}
 		text := part.Get("text").String()
-		if closing != "" {
-			pending.WriteString(text)
-			if !strings.Contains(text, closing) {
-				continue
-			}
-			text = pending.String()
-			pending.Reset()
-		} else {
+		if fields.closing == "" {
 			// NOTE: Remove literal agent instructions before parsing potentially split XML.
 			text = stripAntigravityACPIntro(text)
 		}
-		closing = antigravitySplitContext(text)
-		if closing != "" {
-			pending.WriteString(text)
-			continue
-		}
-		if request := UnwrapAntigravityUserRequest(text); request != "" {
+		if request := UnwrapAntigravityUserRequest(fields.join(text)); strings.TrimSpace(request) != "" {
 			return request
 		}
 	}
-	return UnwrapAntigravityUserRequest(pending.String())
+	return UnwrapAntigravityUserRequest(fields.pending.String())
+}
+
+type antigravityContextFields struct {
+	pending strings.Builder
+	closing string
+}
+
+func (fields *antigravityContextFields) join(text string) string {
+	if fields.closing != "" {
+		fields.pending.WriteString(text)
+		if !strings.Contains(text, fields.closing) {
+			return ""
+		}
+		text = fields.pending.String()
+		fields.pending.Reset()
+	}
+	fields.closing = antigravitySplitContext(text)
+	if fields.closing != "" {
+		fields.pending.WriteString(text)
+		return ""
+	}
+	return text
 }
 
 func antigravitySplitContext(text string) string {
@@ -178,28 +213,38 @@ func UnwrapAntigravityUserRequest(text string) string {
 		}
 		return text
 	}
+	if antigravityLiteralExample(text, elements) {
+		return text
+	}
+	return antigravityRequestText(text, elements, true)
+}
+
+func antigravityRequestText(text string, elements []*antigravityPromptElement, rendered bool) string {
+	if len(elements) == 0 {
+		return text
+	}
 	var out strings.Builder
 	pos := 0
-	for _, element := range elements {
+	previousRequest := false
+	for i, element := range elements {
+		rule, known := antigravityPromptXPathMappings.matchRoot(text, elements, i)
+		target := rule.target(element.name)
+		if !known || !rendered && isAntigravityInstructionTag(target) {
+			continue
+		}
+		request := target == "USER_REQUEST"
 		gap := text[pos:element.start]
-		if gap == "\n" && (element.name == "ADDITIONAL_METADATA" || element.name == "USER_SETTINGS_CHANGE") {
-			gap = ""
+		if strings.TrimSpace(gap) != "" || (previousRequest && request) {
+			out.WriteString(gap)
 		}
-		out.WriteString(gap)
-		switch element.name {
-		case "system-reminder", "EPHEMERAL_MESSAGE", "ADDITIONAL_METADATA", "USER_SETTINGS_CHANGE", "SYSTEM_MESSAGE":
-		case "USER_REQUEST":
-			body := text[element.openEnd:element.closeStart]
-			out.WriteString(strings.TrimSuffix(strings.TrimPrefix(body, "\n"), "\n"))
-		default:
-			out.WriteString(text[element.start:element.end])
+		if request {
+			out.WriteString(element.requestBody(text))
 		}
+		previousRequest = request
 		pos = element.end
 	}
-	out.WriteString(text[pos:])
-	// NOTE: Separators left between metadata blocks must not become the session key.
-	if strings.TrimSpace(out.String()) == "" {
-		return ""
+	if strings.TrimSpace(text[pos:]) != "" {
+		out.WriteString(text[pos:])
 	}
 	return out.String()
 }
@@ -246,18 +291,21 @@ func stripAntigravityACPIntro(text string) string {
 func firstAntigravityRequest(turns []ojson.Result) (turnIndex, partIndex, offset int) {
 	turnIndex = -1
 	for i, turn := range turns {
-		if turn.Get("role").String() != "user" {
+		if !translatorcommon.IsAntigravityUserTurnRole(turn.Get("role")) {
 			continue
 		}
 		parts := turn.Get("parts").Array()
 		if turnIndex == -1 {
 			// NOTE: Raw clients and tool-only conversations may have no request envelope.
 			turnIndex = i
-			for partIndex < len(parts) && (parts[partIndex].Get("functionResponse").Exists() || parts[partIndex].Get("function_response").Exists()) {
+			for partIndex < len(parts) && (isAntigravityFunctionResponse(parts[partIndex]) || !parts[partIndex].Get("text").Exists()) {
 				partIndex++
 			}
 		}
 		for j, part := range parts {
+			if isAntigravityFunctionResponse(part) {
+				continue
+			}
 			if start := antigravityRequestBodyOffset(part.Get("text").String()); start >= 0 {
 				return i, j, start
 			}

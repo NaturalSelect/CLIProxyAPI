@@ -117,6 +117,51 @@ func TestConfigV8AntigravityPromptCloak(t *testing.T) {
 	}
 }
 
+func TestConfigV8PromptCloakPatchKeepsComments(t *testing.T) {
+	const provider = "oauth/providers/antigravity"
+	for _, tc := range []struct{ name, path, body, want string }{
+		{"canonical", provider, `{"prompt-cloak":false}`, "false"},
+		{"historical", provider, `{"system-reminder":false}`, "false"},
+		{"explicit false wins", provider, `{"system-reminder":true,"prompt-cloak":false}`, "false"},
+		{"explicit null wins", provider, `{"prompt-cloak":null,"system-reminder":true}`, "null"},
+		{"providers", "oauth/providers", `{"antigravity":{"system-reminder":false}}`, "false"},
+		{"oauth", "oauth", `{"providers":{"antigravity":{"prompt-cloak":false}}}`, "false"},
+		{"root", "", `{"oauth":{"providers":{"antigravity":{"system-reminder":false}}}}`, "false"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "config.yaml")
+			const raw = "oauth:\n  providers:\n    antigravity:\n      # keep this setting\n      prompt-cloak: true # inline\n      identity-confuse: true\n"
+			if err := os.WriteFile(file, []byte(raw), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := config.LoadConfig(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := &Handler{cfg: cfg, configFilePath: file}
+			router := gin.New()
+			router.PATCH("/v8/management/config/*path", h.ConfigV8)
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, httptest.NewRequest(http.MethodPatch, "/v8/management/config/"+tc.path, strings.NewReader(tc.body)))
+			if response.Code != http.StatusOK {
+				t.Fatal(response.Body.String())
+			}
+			saved, errRead := os.ReadFile(file)
+			if errRead != nil {
+				t.Fatal(errRead)
+			}
+			text := string(saved)
+			if strings.Contains(text, "system-reminder") || strings.Count(text, "prompt-cloak:") != 1 || !strings.Contains(text, "# keep this setting") || !strings.Contains(text, "prompt-cloak: "+tc.want+" # inline") {
+				t.Fatalf("PATCH lost comments, spelling or value: %s", text)
+			}
+			reloaded, errReload := config.LoadConfig(file)
+			if errReload != nil || reloaded.Antigravity.PromptCloak || !reloaded.Antigravity.IdentityConfuse {
+				t.Fatalf("unexpected reloaded settings: %v\n%s", errReload, text)
+			}
+		})
+	}
+}
+
 func TestConfigV8HistoricalProviderSubtrees(t *testing.T) {
 	for _, tc := range []struct {
 		name, method, path, body      string

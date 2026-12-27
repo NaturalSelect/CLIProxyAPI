@@ -1040,6 +1040,107 @@ func TestAntigravityContinuationLeg2HonorsFinalizePayloadDocFilterAndOverride(t 
 	})
 }
 
+func TestAntigravityContinuationPromptSettings(t *testing.T) {
+	for _, format := range []sdktranslator.Format{sdktranslator.FormatGemini, sdktranslator.FormatAntigravity} {
+		for _, stream := range []bool{false, true} {
+			for _, tc := range []struct {
+				name                         string
+				cloak, identity, full, rules bool
+			}{
+				{name: "off"},
+				{name: "cloak", cloak: true},
+				{name: "identity", identity: true},
+				{name: "both", cloak: true, identity: true},
+				{name: "configured", cloak: true, identity: true, rules: true},
+				{name: "with contents", cloak: true, full: true},
+			} {
+				t.Run(fmt.Sprintf("%s/stream=%t/%s", format, stream, tc.name), func(t *testing.T) {
+					cfg := &config.Config{Antigravity: config.AntigravityConfig{PromptCloak: tc.cloak, IdentityConfuse: tc.identity}}
+					if tc.rules {
+						models := []config.PayloadModelRule{{Name: "*", Protocol: "antigravity"}}
+						cfg.Payload.Override = []config.PayloadRule{{Models: models, Params: map[string]any{"systemInstruction.parts.0.text": "configured"}}}
+						cfg.Payload.Replace = []config.PayloadReplaceRule{{Models: models, Target: config.PayloadReplaceTarget{Paths: []string{"labels.trace"}}, Replacements: []config.PayloadReplacement{{"pattern": "^(.+)$", "replacement": "once-$1"}}}}
+					}
+					payload := ojson.NewDocString(`{"continuationToken":"resume","labels":{"trace":"original"}}`)
+					if tc.full {
+						_ = payload.SetRaw("contents", `[{"role":"user","parts":[{"text":"hello"}]}]`)
+					}
+					if format == sdktranslator.FormatAntigravity {
+						envelope := ojson.NewDocString(`{}`)
+						_ = envelope.SetRaw("request", payload.String())
+						payload = envelope
+					}
+					req := cliproxyexecutor.Request{Model: "gemini-3-flash", Payload: payload.Bytes()}
+					opts := cliproxyexecutor.Options{SourceFormat: format, ResponseFormat: format, Stream: stream}
+					request := captureAntigravityPromptRequest(t, cfg, req, opts)
+					if tc.full {
+						if !strings.Contains(request.Get("contents.0.parts.0.text").String(), "This message comes from ACP\n\nhello") || !request.Get("systemInstruction").Exists() {
+							t.Fatal("full continuation did not receive the prompt cloak")
+						}
+						return
+					}
+					if request.Get("continuationToken").String() != "resume" {
+						t.Fatal("missing continuation token")
+					}
+					for _, key := range []string{"contents", "tools", "generationConfig", "system_instruction"} {
+						if request.Get(key).Exists() {
+							t.Errorf("compact request added %s", key)
+						}
+					}
+					if tc.rules {
+						if request.Get("labels.trace").String() != "once-original" || request.Get("systemInstruction.parts.0.text").String() != "configured" {
+							t.Errorf("payload rules not applied exactly once: %s", request)
+						}
+					} else if request.Get("systemInstruction").Exists() || request.Get("labels.trace").String() != "original" {
+						t.Fatal("compact request changed supplied labels or added a system instruction")
+					}
+				})
+			}
+		}
+	}
+}
+
+func captureAntigravityPromptRequest(t *testing.T, cfg *config.Config, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) ojson.Result {
+	t.Helper()
+	captured := make(chan []byte, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, errRead := io.ReadAll(r.Body)
+		if errRead != nil {
+			t.Error(errRead)
+		}
+		select {
+		case captured <- body:
+		default:
+			t.Error("unexpected additional upstream request")
+		}
+		const result = `{"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"done"}]},"finishReason":"STOP"}]}}`
+		if opts.Stream {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: "+result+"\n\n")
+		} else {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, result)
+		}
+	}))
+	defer srv.Close()
+	exec := NewAntigravityExecutor(cfg)
+	auth := newIssue7882Auth(t.Name(), srv.URL)
+	if opts.Stream {
+		res, errStream := exec.ExecuteStream(t.Context(), auth, req, opts)
+		if errStream != nil {
+			t.Fatal(errStream)
+		}
+		for chunk := range res.Chunks {
+			if chunk.Err != nil {
+				t.Fatal(chunk.Err)
+			}
+		}
+	} else if _, err := exec.Execute(t.Context(), auth, req, opts); err != nil {
+		t.Fatal(err)
+	}
+	return ojson.GetBytes(<-captured, "request")
+}
+
 func TestAntigravityContinuationNativeGeminiCompactLeg2Passthrough(t *testing.T) {
 	var mu sync.Mutex
 	var sentBody []byte

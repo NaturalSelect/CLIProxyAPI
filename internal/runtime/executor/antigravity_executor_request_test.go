@@ -867,7 +867,7 @@ func TestAntigravityDuplicateJSONKeysCannotLeakServiceAccountOrForeignIDs(t *tes
 			Metadata: map[string]any{cliproxyexecutor.CrossAccountFailoverMetadataKey: true},
 		}
 		finalize := helps.NewPayloadFinalizer(cfg, exec.Identifier(), "gemini-4-carbon-high", "antigravity", "request", rawB, cliproxyexecutor.Request{Model: "gemini-4-carbon-high", Payload: rawB}, failoverOpts)
-		ctxB := withAntigravityRequestOptions(helps.WithPayloadFinalizer(context.Background(), finalize), failoverOpts, cliproxyexecutor.Request{Model: "gemini-4-carbon-high", Payload: rawB})
+		ctxB := withAntigravityRequestOptions(helps.WithPayloadFinalizer(context.Background(), finalize), failoverOpts, cliproxyexecutor.Request{Model: "gemini-4-carbon-high", Payload: rawB}, nil)
 		builtB, errBuildB := exec.buildRequestForModelDocRouted(ctxB, authB, "tok-b", cliproxyauth.AntigravityModelSelection{ID: "gemini-4-carbon-high"}, docB, false, "", "https://example.com", false, "")
 		if errBuildB != nil {
 			t.Fatalf("Account B build error = %v", errBuildB)
@@ -1248,13 +1248,13 @@ func TestIssue8820AntigravityRequestHelpers(t *testing.T) {
 		}
 	})
 
-	t.Run("geminiToAntigravityDocForAuthWithFailover strict session derivation accepts USER and null role", func(t *testing.T) {
+	t.Run("geminiToAntigravityDocForAuthWithOptions strict session derivation accepts USER and null role", func(t *testing.T) {
 		auth := &cliproxyauth.Auth{ID: "auth-8820-strict"}
 		sel := cliproxyauth.AntigravityModelSelection{ID: "gemini-3-flash"}
 
 		derive := func(raw string) string {
 			doc := ojson.NewDocString(raw)
-			geminiToAntigravityDocForAuthWithFailover(doc, sel, "proj-8820", auth, false, false, true)
+			geminiToAntigravityDocForAuthWithOptions(doc, sel, "proj-8820", auth, antigravityRequestOptions{}, true)
 			return doc.Get("request.sessionId").String()
 		}
 
@@ -1270,12 +1270,12 @@ func TestIssue8820AntigravityRequestHelpers(t *testing.T) {
 		}
 	})
 
-	t.Run("geminiToAntigravityDocForAuthWithFailover folds snake_case request_type into requestType", func(t *testing.T) {
+	t.Run("geminiToAntigravityDocForAuthWithOptions folds snake_case request_type into requestType", func(t *testing.T) {
 		auth := &cliproxyauth.Auth{ID: "auth-8820-reqtype"}
 		sel := cliproxyauth.AntigravityModelSelection{ID: "gemini-3-flash"}
 
 		snakeDoc := ojson.NewDocString(`{"request_type":"web_search","request":{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`)
-		isAgent := geminiToAntigravityDocForAuthWithFailover(snakeDoc, sel, "proj-8820", auth, false, false, false)
+		isAgent := geminiToAntigravityDocForAuthWithOptions(snakeDoc, sel, "proj-8820", auth, antigravityRequestOptions{}, false)
 		if isAgent {
 			t.Errorf("expected isAgent=false for request_type web_search")
 		}
@@ -1287,7 +1287,7 @@ func TestIssue8820AntigravityRequestHelpers(t *testing.T) {
 		}
 
 		bothDoc := ojson.NewDocString(`{"requestType":"agent","request_type":"web_search","request":{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`)
-		isAgentBoth := geminiToAntigravityDocForAuthWithFailover(bothDoc, sel, "proj-8820", auth, false, false, false)
+		isAgentBoth := geminiToAntigravityDocForAuthWithOptions(bothDoc, sel, "proj-8820", auth, antigravityRequestOptions{}, false)
 		if !isAgentBoth {
 			t.Errorf("expected canonical requestType agent to win over request_type web_search")
 		}
@@ -1317,7 +1317,7 @@ func TestAntigravityNonAgentCrossAccountFailoverRotatesRequestIdentity_Issue8847
 				oldAICodeReqID := "aicode-req-123"
 				doc := ojson.NewDocString(`{"requestType":"` + reqType + `","requestId":"` + oldReqID + `","request_id":"` + oldReqID + `-snake","request":{"requestId":"` + oldReqID + `","request_id":"` + oldReqID + `-nested-snake","labels":{"request_id":"` + oldLabelReqID + `","X-Aicode-Request-Id":"` + oldAICodeReqID + `","custom_keep":"ok"},"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`)
 
-				isAgent := geminiToAntigravityDocForAuthWithFailover(doc, sel, "proj-8847-b", authB, false, true, strict)
+				isAgent := geminiToAntigravityDocForAuthWithOptions(doc, sel, "proj-8847-b", authB, antigravityRequestOptions{crossAccountFailover: true}, strict)
 				if isAgent {
 					t.Fatalf("reqType=%q strict=%v: expected isAgent=false", reqType, strict)
 				}
@@ -1358,7 +1358,7 @@ func TestAntigravityNonAgentCrossAccountFailoverRotatesRequestIdentity_Issue8847
 
 	t.Run("failover does not copy stale X-Aicode-Request-Id into empty request_id and does not synthesize labels when absent", func(t *testing.T) {
 		docWithAICode := ojson.NewDocString(`{"requestType":"chat","requestId":"chat/req-old","request":{"labels":{"X-Aicode-Request-Id":"aicode-old"},"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`)
-		geminiToAntigravityDocForAuthWithFailover(docWithAICode, sel, "proj-8847-b", authB, false, true, false)
+		geminiToAntigravityDocForAuthWithOptions(docWithAICode, sel, "proj-8847-b", authB, antigravityRequestOptions{crossAccountFailover: true}, false)
 		if docWithAICode.Get("request.labels." + ojson.Escape("X-Aicode-Request-Id")).Exists() {
 			t.Fatalf("stale X-Aicode-Request-Id remained: %s", docWithAICode.String())
 		}
@@ -1367,7 +1367,7 @@ func TestAntigravityNonAgentCrossAccountFailoverRotatesRequestIdentity_Issue8847
 		}
 
 		docNoLabels := ojson.NewDocString(`{"requestType":"chat","requestId":"chat/req-old","request":{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`)
-		geminiToAntigravityDocForAuthWithFailover(docNoLabels, sel, "proj-8847-b", authB, false, true, false)
+		geminiToAntigravityDocForAuthWithOptions(docNoLabels, sel, "proj-8847-b", authB, antigravityRequestOptions{crossAccountFailover: true}, false)
 		if got := docNoLabels.Get("requestId").String(); got == "" || got == "chat/req-old" {
 			t.Fatalf("requestId = %q, want rotated away from chat/req-old", got)
 		}
@@ -1378,7 +1378,7 @@ func TestAntigravityNonAgentCrossAccountFailoverRotatesRequestIdentity_Issue8847
 
 	t.Run("non-failover preserves incoming non-agent requestId and request_id", func(t *testing.T) {
 		doc := ojson.NewDocString(`{"requestType":"chat","requestId":"chat/req-keep","request":{"labels":{"request_id":"label-keep"},"contents":[{"role":"user","parts":[{"text":"hi"}]}]}}`)
-		geminiToAntigravityDocForAuthWithFailover(doc, sel, "proj-8847-b", authB, false, false, false)
+		geminiToAntigravityDocForAuthWithOptions(doc, sel, "proj-8847-b", authB, antigravityRequestOptions{}, false)
 		if got := doc.Get("requestId").String(); got != "chat/req-keep" {
 			t.Fatalf("requestId = %q, want chat/req-keep", got)
 		}
@@ -1390,7 +1390,7 @@ func TestAntigravityNonAgentCrossAccountFailoverRotatesRequestIdentity_Issue8847
 	t.Run("rotates image_gen and web_search request identity on failover", func(t *testing.T) {
 		imgSel := cliproxyauth.AntigravityModelSelection{ID: "gemini-3-pro-image-preview"}
 		imgDoc := ojson.NewDocString(`{"requestType":"image_gen","requestId":"image_gen/old-1","request":{"labels":{"request_id":"img-label-old","X-Aicode-Request-Id":"img-aicode-old"},"contents":[{"role":"user","parts":[{"text":"draw"}]}]}}`)
-		geminiToAntigravityDocForAuthWithFailover(imgDoc, imgSel, "proj-8847-b", authB, false, true, false)
+		geminiToAntigravityDocForAuthWithOptions(imgDoc, imgSel, "proj-8847-b", authB, antigravityRequestOptions{crossAccountFailover: true}, false)
 		if got := imgDoc.Get("requestId").String(); got == "" || got == "image_gen/old-1" || !strings.HasPrefix(got, "image_gen/") {
 			t.Fatalf("image_gen requestId = %q, want rotated image_gen/...", got)
 		}
@@ -1402,7 +1402,7 @@ func TestAntigravityNonAgentCrossAccountFailoverRotatesRequestIdentity_Issue8847
 		}
 
 		wsDoc := ojson.NewDocString(`{"requestType":"web_search","requestId":"web_search/old-1","request":{"labels":{"request_id":"ws-label-old","X-Aicode-Request-Id":"ws-aicode-old"},"contents":[{"role":"user","parts":[{"text":"news"}]}],"tools":[{"googleSearch":{}}]}}`)
-		geminiToAntigravityDocForAuthWithFailover(wsDoc, sel, "proj-8847-b", authB, false, true, false)
+		geminiToAntigravityDocForAuthWithOptions(wsDoc, sel, "proj-8847-b", authB, antigravityRequestOptions{crossAccountFailover: true}, false)
 		if got := wsDoc.Get("requestId").String(); got == "" || got == "web_search/old-1" || !strings.HasPrefix(got, "web_search/") {
 			t.Fatalf("web_search requestId = %q, want rotated web_search/...", got)
 		}
@@ -1442,7 +1442,7 @@ func TestAntigravityNonAgentCrossAccountFailoverRotatesRequestIdentity_Issue8847
 				}
 				req := cliproxyexecutor.Request{Model: sel.ID, Payload: tc.raw}
 				finalize := helps.NewPayloadFinalizer(cfg, exec.Identifier(), sel.ID, "antigravity", "request", tc.raw, req, opts)
-				ctx := withAntigravityRequestOptions(helps.WithPayloadFinalizer(context.Background(), finalize), opts, req)
+				ctx := withAntigravityRequestOptions(helps.WithPayloadFinalizer(context.Background(), finalize), opts, req, nil)
 				built, errBuild := exec.buildRequestForModelDocRouted(ctx, authB, "tok-b", sel, ojson.NewDoc(tc.raw), false, "", "https://example.com", false, "")
 				if errBuild != nil {
 					t.Fatalf("buildRequestForModelDocRouted() error = %v", errBuild)
@@ -1485,7 +1485,7 @@ func TestAntigravityCompactFlatContinuationSnakeCaseEnvelope_Issue8851(t *testin
 	opts := cliproxyexecutor.Options{}
 	req := cliproxyexecutor.Request{Model: sel.ID, Payload: raw}
 	finalize := helps.NewPayloadFinalizer(cfg, exec.Identifier(), sel.ID, "antigravity", "request", compact, req, opts)
-	ctx := withAntigravityRequestOptions(helps.WithPayloadFinalizer(context.Background(), finalize), opts, req)
+	ctx := withAntigravityRequestOptions(helps.WithPayloadFinalizer(context.Background(), finalize), opts, req, nil)
 
 	built, errBuild := exec.buildRequestForModelDocRouted(ctx, auth, "tok-auth", sel, ojson.NewDoc(compact), false, "", "https://example.com", false, "")
 	if errBuild != nil {

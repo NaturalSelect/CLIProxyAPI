@@ -16,6 +16,9 @@ type SDKConfig = internalconfig.SDKConfig
 type APIKeyModelRule = internalconfig.APIKeyModelRule
 
 type Config = internalconfig.Config
+
+// NOTE: Go callers must migrate SystemReminder to PromptCloak and direct JSON to "prompt-cloak".
+// LoadConfig and ParseConfigBytes still migrate the historical YAML key "system-reminder".
 type AntigravityConfig = internalconfig.AntigravityConfig
 
 const (

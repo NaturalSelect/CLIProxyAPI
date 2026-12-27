@@ -9,14 +9,14 @@ import (
 // ProjectV8ConfigAliases moves canonical fields into a requested historical
 // subtree. Moving, rather than copying, preserves PUT and DELETE semantics when
 // the subtree contains both shared settings and OAuth-only fields.
-func ProjectV8ConfigAliases(root *yaml.Node, path string, forWrite bool) {
+func ProjectV8ConfigAliases(root *yaml.Node, path string, replaceSubtree bool) {
 	if path == "" {
 		return
 	}
 	paths := append(append([]configPath(nil), v8Aliases...), v8SharedStructPaths...)
 	for _, alias := range paths {
-		// NOTE: Reads show the new name. Writes project the old name so an old PATCH can replace the stored value.
-		if !forWrite && strings.HasPrefix(alias.current, path+".") {
+		// NOTE: Reads and partial updates keep the canonical node when both names are in scope.
+		if !replaceSubtree && strings.HasPrefix(alias.current, path+".") {
 			continue
 		}
 		if path != alias.old && !strings.HasPrefix(alias.old, path+".") && !strings.HasPrefix(path, alias.old+".") {
@@ -37,6 +37,24 @@ func ProjectV8ConfigAliases(root *yaml.Node, path string, forWrite bool) {
 		copy := copyYAMLPathValue(root, alias.current)
 		setYAMLPathWithComments(root, alias.old, copy)
 		deleteYAMLPath(root, alias.current)
+	}
+}
+
+// NOTE: Resolve aliases within the patch before merging. A canonical null or false is still present.
+func NormalizeV8ConfigPatchAliases(root *yaml.Node, path string) {
+	if path != "" {
+		path += "."
+	}
+	for _, alias := range v8Aliases {
+		old, hasOld := strings.CutPrefix(alias.old, path)
+		current, hasCurrent := strings.CutPrefix(alias.current, path)
+		if !hasOld || !hasCurrent || yamlPath(root, old) == nil {
+			continue
+		}
+		if yamlPath(root, current) == nil {
+			setYAMLPathWithComments(root, current, copyYAMLPathValue(root, old))
+		}
+		deleteYAMLPath(root, old)
 	}
 }
 
@@ -71,15 +89,7 @@ func NormalizeV8ConfigAliases(root *yaml.Node) error {
 			}
 		}
 	}
-	for _, alias := range v8Aliases {
-		if yamlPath(root, alias.old) == nil {
-			continue
-		}
-		if yamlPath(root, alias.current) == nil {
-			setYAMLPathWithComments(root, alias.current, copyYAMLPathValue(root, alias.old))
-		}
-		deleteYAMLPath(root, alias.old)
-	}
+	NormalizeV8ConfigPatchAliases(root, "")
 	for _, alias := range v8SharedStructPaths {
 		value := yamlPath(root, alias.old)
 		if value == nil || (value.Tag != "!!null" && (value.Kind != yaml.MappingNode || len(value.Content) != 0)) {

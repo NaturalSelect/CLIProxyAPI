@@ -270,7 +270,7 @@ func (e *AntigravityExecutor) Execute(ctx context.Context, auth *cliproxyauth.Au
 
 	finalize := helps.NewPayloadFinalizerWithSourceModels(e.cfg, e.Identifier(), selection.ID, "antigravity", "request", prepared.originalTranslated, req, opts, baseModel)
 	ctx = helps.WithPayloadFinalizer(ctx, finalize)
-	e.cloakSystemInstructionDoc(doc, prepared.promptCloak)
+	e.cloakSystemInstructionDoc(doc, &prepared)
 	scrubAntigravityThoughtSignaturesDoc(ctx, doc, auth, selection.ID, opts, req)
 	sanitizeAntigravityGeminiRequestSignaturesDocContext(ctx, selection.ID, doc)
 
@@ -315,7 +315,7 @@ func (e *AntigravityExecutor) Execute(ctx context.Context, auth *cliproxyauth.Au
 	}
 
 	isNativePassthrough := helps.IsAntigravityNativeContinuationPassthrough(responseFormat)
-	reqCtx := withAntigravityRequestOptions(ctx, opts, req)
+	reqCtx := withAntigravityRequestOptions(ctx, opts, req, prepared.promptCloak)
 	built, errReq := e.buildRequestForModelDocRouted(reqCtx, auth, prepared.token, selection.AntigravityModelSelection, doc, false, opts.Alt, baseURL, !isNativePassthrough, helps.AntigravitySessionIDForAuth(antigravityAuthID(auth), opts.Metadata, req.Metadata))
 	if errReq != nil {
 		err = errReq
@@ -1017,7 +1017,7 @@ func (e *AntigravityExecutor) executeClaudeNonStream(ctx context.Context, auth *
 
 	finalize := helps.NewPayloadFinalizerWithSourceModels(e.cfg, e.Identifier(), selection.ID, "antigravity", "request", prepared.originalTranslated, req, opts, baseModel)
 	ctx = helps.WithPayloadFinalizer(ctx, finalize)
-	e.cloakSystemInstructionDoc(doc, prepared.promptCloak)
+	e.cloakSystemInstructionDoc(doc, &prepared)
 	scrubAntigravityThoughtSignaturesDoc(ctx, doc, auth, selection.ID, opts, req)
 	sanitizeAntigravityGeminiRequestSignaturesDocContext(ctx, selection.ID, doc)
 
@@ -1062,7 +1062,7 @@ func (e *AntigravityExecutor) executeClaudeNonStream(ctx context.Context, auth *
 		replayRequestPayload, _ = antigravityReplayRequestEnvelopeFromDoc(doc)
 	}
 	isNativePassthrough := helps.IsAntigravityNativeContinuationPassthrough(responseFormat)
-	reqCtx := withAntigravityRequestOptions(ctx, opts, req)
+	reqCtx := withAntigravityRequestOptions(ctx, opts, req, prepared.promptCloak)
 	built, errReq := e.buildRequestForModelDocRouted(reqCtx, auth, prepared.token, selection.AntigravityModelSelection, doc, true, opts.Alt, baseURL, !isNativePassthrough, helps.AntigravitySessionIDForAuth(antigravityAuthID(auth), opts.Metadata, req.Metadata))
 	if errReq != nil {
 		err = errReq

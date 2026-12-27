@@ -42,24 +42,24 @@ func ConvertOpenAIRequestToAntigravity(modelName string, inputRawJSON []byte, st
 }
 
 // ConvertOpenAIRequestEnvelopeToAntigravity preserves request-scoped model capabilities.
-func ConvertOpenAIRequestEnvelopeToAntigravity(_ context.Context, req sdktranslator.RequestEnvelope) sdktranslator.RequestEnvelope {
-	req.Body, req.Err = convertOpenAIRequestToAntigravityWithModelInfo(req.Model, req.Body, req.Stream, req.ModelInfo)
+func ConvertOpenAIRequestEnvelopeToAntigravity(ctx context.Context, req sdktranslator.RequestEnvelope) sdktranslator.RequestEnvelope {
+	req.Body, req.Err = convertOpenAIRequestToAntigravityWithModelInfo(req.Model, req.Body, req.ModelInfo, translatorcommon.PromptOriginsFromContext(ctx))
 	return req
 }
 
 // convertOpenAIRequestToAntigravity also reports a file part Antigravity cannot
 // receive when it leaves a user turn with nothing to send.
 func convertOpenAIRequestToAntigravity(modelName string, inputRawJSON []byte, stream bool) ([]byte, error) {
-	return convertOpenAIRequestToAntigravityWithModelInfo(modelName, inputRawJSON, stream, nil)
+	return ConvertOpenAIRequestToAntigravity(modelName, inputRawJSON, stream)
 }
 
-func convertOpenAIRequestToAntigravityWithModelInfo(modelName string, inputRawJSON []byte, _ bool, modelInfo *registry.ModelInfo) ([]byte, error) {
+func convertOpenAIRequestToAntigravityWithModelInfo(modelName string, inputRawJSON []byte, modelInfo *registry.ModelInfo, origins *translatorcommon.PromptOrigins) ([]byte, error) {
 	if searchTool, ok := selectAntigravityOpenAIWebSearchTool(inputRawJSON); ok &&
 		antigravitySupportsNativeOpenAIWebSearch(modelName, modelInfo) &&
 		allowsAntigravityOpenAIWebSearch(inputRawJSON) {
-		return buildAntigravityOpenAIWebSearchRequest(modelName, inputRawJSON, searchTool)
+		return buildAntigravityOpenAIWebSearchRequest(modelName, inputRawJSON, searchTool, origins)
 	}
-	return convertOpenAIRequestToAntigravityChat(modelName, inputRawJSON)
+	return convertOpenAIRequestToAntigravityChat(modelName, inputRawJSON, origins)
 }
 
 func antigravitySupportsNativeOpenAIWebSearch(model string, modelInfo *registry.ModelInfo) bool {
@@ -155,8 +155,8 @@ func allowsAntigravityOpenAIWebSearch(payload []byte) bool {
 	}
 }
 
-func buildAntigravityOpenAIWebSearchRequest(model string, payload []byte, sourceTool ojson.Result) ([]byte, error) {
-	chatBody, errConvert := convertOpenAIRequestToAntigravityChat(model, payload)
+func buildAntigravityOpenAIWebSearchRequest(model string, payload []byte, sourceTool ojson.Result, origins *translatorcommon.PromptOrigins) ([]byte, error) {
+	chatBody, errConvert := convertOpenAIRequestToAntigravityChat(model, payload, origins)
 	if errConvert != nil {
 		return chatBody, errConvert
 	}
@@ -187,7 +187,7 @@ func buildAntigravityOpenAIWebSearchRequest(model string, payload []byte, source
 	return outDoc.Bytes(), nil
 }
 
-func convertOpenAIRequestToAntigravityChat(modelName string, inputRawJSON []byte) ([]byte, error) {
+func convertOpenAIRequestToAntigravityChat(modelName string, inputRawJSON []byte, origins *translatorcommon.PromptOrigins) ([]byte, error) {
 	rawJSON := inputRawJSON
 	var drops translatorcommon.UserTurnDrops
 	var sawToolMessage bool
@@ -315,15 +315,15 @@ func convertOpenAIRequestToAntigravityChat(modelName string, inputRawJSON []byte
 				isDemotedSystem := role == "system" || role == "developer"
 				partItems := make([][]byte, 0, 4)
 				if content.Type == ojson.String {
-					partItems = append(partItems, antigravityOpenAITextPart(antigravityDemotedSystemText(content.String(), isDemotedSystem)))
+					partItems = append(partItems, antigravityOpenAITextPart(antigravityDemotedSystemText(content.String(), isDemotedSystem, origins)))
 				} else if content.IsObject() && content.Get("type").String() == "text" {
-					partItems = append(partItems, antigravityOpenAITextPart(antigravityDemotedSystemText(content.Get("text").String(), isDemotedSystem)))
+					partItems = append(partItems, antigravityOpenAITextPart(antigravityDemotedSystemText(content.Get("text").String(), isDemotedSystem, origins)))
 				} else if content.IsArray() {
 					for _, item := range content.Array() {
 						switch item.Get("type").String() {
 						case "text":
 							if text := item.Get("text").String(); text != "" {
-								partItems = append(partItems, antigravityOpenAITextPart(antigravityDemotedSystemText(text, isDemotedSystem)))
+								partItems = append(partItems, antigravityOpenAITextPart(antigravityDemotedSystemText(text, isDemotedSystem, origins)))
 							}
 						case "image_url":
 							// Only a base64 data URL can be inlined; a remote URL has no equivalent here.
@@ -1025,9 +1025,12 @@ func setAntigravityOpenAIRawIfDifferentDoc(outDoc *ojson.Doc, path string, value
 // antigravityDemotedSystemText wraps a demoted mid-session system or developer
 // message in the <system-reminder> envelope so non-Claude upstream models treat it
 // as a directive rather than user speech.
-func antigravityDemotedSystemText(text string, isDemoted bool) string {
+func antigravityDemotedSystemText(text string, isDemoted bool, origins *translatorcommon.PromptOrigins) string {
 	if !isDemoted || strings.TrimSpace(text) == "" {
+		origins.Record(text, translatorcommon.UserText)
 		return text
 	}
-	return translatorcommon.SystemReminderText(text)
+	text = translatorcommon.SystemReminderText(text)
+	origins.Record(text, translatorcommon.InstructionText)
+	return text
 }

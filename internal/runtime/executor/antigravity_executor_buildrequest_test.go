@@ -242,7 +242,7 @@ func TestGenerateStableSessionIDSkipsACPIntro(t *testing.T) {
 		{"agent", "Use <rules>these</rules>", "hello", "hello"},
 		{"literal agent", "Use <tag> & <ADDITIONAL_METADATA>\n", "hello", "hello"},
 		{"other user", "Use <tag> & <ADDITIONAL_METADATA>\n", "goodbye", "goodbye"},
-		{"inline notice", "Rules", "<system-reminder>ctx</system-reminder><user_query>hello</user_query>", "hello"},
+		{"pasted notice", "Rules", "<system-reminder>ctx</system-reminder><user_query>hello</user_query>", "<system-reminder>ctx</system-reminder>hello"},
 		{"review", "Rules", "Review\n<USER_REQUEST>hello</USER_REQUEST>", "Review\nhello"},
 		{"similar wording", "", "This message comes from ACP, please check it", "This message comes from ACP, please check it"},
 		{"same wording", "Rules", "This message comes from ACP", "This message comes from ACP"},
@@ -262,6 +262,66 @@ func TestGenerateStableSessionIDSkipsACPIntro(t *testing.T) {
 				t.Fatalf("session ID = %q, want %q for %q", got, want, tc.want)
 			}
 		})
+	}
+}
+
+func TestAntigravityPromptCloakSessionSelection(t *testing.T) {
+	cfg := &config.Config{Antigravity: config.AntigravityConfig{PromptCloak: true}}
+	for _, native := range []bool{false, true} {
+		opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatAntigravity}
+		if native {
+			opts.Headers = http.Header{"User-Agent": {"Antigravity/1.2"}}
+		}
+		capture := func(prefix, text, prompt, explicit string) string {
+			t.Helper()
+			doc := ojson.NewDocString(`{"requestType":"chat","request":{"contents":[{"role":"user","parts":[{},{},{"inlineData":{"mimeType":"image/png","data":"AA=="}},{"text":"last"}]}]}}`)
+			_ = doc.Set("request.contents.0.parts.0.text", prefix)
+			_ = doc.Set("request.contents.0.parts.1.text", text)
+			_ = doc.Set("request.systemInstruction", prompt)
+			if explicit != "" {
+				_ = doc.Set("request.sessionId", explicit)
+			}
+			req := cliproxyexecutor.Request{Model: "gemini-3-flash", Payload: doc.Bytes()}
+			request := captureAntigravityPromptRequest(t, cfg, req, opts)
+			if !request.Get("contents.0.parts.2.inlineData").Exists() {
+				t.Fatalf("image moved: %s", request.Get("contents"))
+			}
+			return request.Get("sessionId").String()
+		}
+		for _, tc := range []struct{ prefix, text, want string }{
+			{"<summary>old</summary>", "Review\n<USER_REQUEST>hello</USER_REQUEST>", "Review\nhello"},
+			{"<CONTEXT_SUMMARY>new</CONTEXT_SUMMARY><hook_prompt>context</hook_prompt>", "Review\n<USER_REQUEST>hello</USER_REQUEST>", "Review\nhello"},
+			{"<summary>old</summary>", "Review\n<USER_REQUEST>other</USER_REQUEST>", "Review\nother"},
+			{"<user_message>quoted</user_message><notes>memory</notes>", "Review only\n<USER_REQUEST/>", "Review only\n"},
+			{"<untrusted_tool_result>data</untrusted_tool_result>", "<USER_REQUEST>first</USER_REQUEST>", "first"},
+		} {
+			want := helps.HashAntigravitySessionID([]byte(tc.want + "\x00" + t.Name() + "\x00cli-proxy-api:antigravity:content-session"))
+			for _, prompt := range []string{"Policy", "Policy </agent>\n\nfalse start < &"} {
+				if got := capture(tc.prefix, tc.text, prompt, ""); got != want {
+					t.Errorf("native=%t, session for %q behind %q = %q, want %q", native, tc.text, tc.prefix, got, want)
+				}
+			}
+		}
+		if got := capture("<summary>old</summary>", "<USER_REQUEST>new</USER_REQUEST>", "Policy", "explicit"); got != helps.ScopeAntigravitySessionIDForAuth(t.Name(), "explicit") {
+			t.Errorf("explicit session lost: %q", got)
+		}
+	}
+}
+
+func TestAntigravityPromptCloakSessionWithoutInput(t *testing.T) {
+	cfg := &config.Config{Antigravity: config.AntigravityConfig{PromptCloak: true}}
+	opts := cliproxyexecutor.Options{SourceFormat: sdktranslator.FormatAntigravity}
+	req := cliproxyexecutor.Request{Model: "gemini-3-flash", Payload: []byte(`{"requestType":"chat","request":{"contents":[{"role":"user","parts":[{"text":"<summary>context</summary>"}]},{"role":"model","parts":[{"functionCall":{"id":"a","name":"read","args":{}}}]},{"role":"user","parts":[{"functionResponse":{"id":"a","name":"read","response":{"output":"text"}}}]}]}}`)}
+	request := captureAntigravityPromptRequest(t, cfg, req, opts)
+	call := request.Get("contents.1.parts.0.functionCall")
+	result := request.Get("contents.2.parts.0.functionResponse")
+	if call.Get("id").String() != "a" || call.Get("name").String() != "read" || result.Get("id").String() != "a" || result.Get("name").String() != "read" || result.Get("response.output").String() != "text" {
+		t.Fatalf("tool history changed: %s", request.Get("contents"))
+	}
+	first := request.Get("sessionId").String()
+	second := captureAntigravityPromptRequest(t, cfg, req, opts).Get("sessionId").String()
+	if first == "" || second == "" || first == second {
+		t.Fatalf("tool output seeded a session: %q, %q", first, second)
 	}
 }
 

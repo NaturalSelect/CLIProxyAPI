@@ -106,7 +106,7 @@ func TestAntigravityStrictNonAgentEnvelope(t *testing.T) {
 	a := &coreauth.Auth{ID: t.Name()}
 	for _, strict := range []bool{false, true} {
 		doc := ojson.NewDocString(`{"requestType":"chat","request":{"contents":[{"role":"user","parts":[{"text":"test"}]}]}}`)
-		geminiToAntigravityDocForAuthWithFailover(doc, coreauth.AntigravityModelSelection{ID: "gemini"}, "project", a, false, false, strict)
+		geminiToAntigravityDocForAuthWithOptions(doc, coreauth.AntigravityModelSelection{ID: "gemini"}, "project", a, antigravityRequestOptions{}, strict)
 		want := 2
 		if strict {
 			want = 5
@@ -121,7 +121,7 @@ func TestAntigravityStrictColdMediaIsolation(t *testing.T) {
 	run := func(grant, image string, epoch uint64) string {
 		a := &coreauth.Auth{ID: t.Name(), RegistrationEpoch: epoch, Metadata: map[string]any{"email": "same@example.invalid", "project_id": "same", "token": map[string]any{"refresh_token": grant}}}
 		doc := ojson.NewDocString(fmt.Sprintf(`{"request":{"contents":[{"parts":[{"inlineData":{"mimeType":"image/png","data":%q}}]}]}}`, image))
-		geminiToAntigravityDocForAuthWithFailover(doc, coreauth.AntigravityModelSelection{ID: "gemini"}, "p", a, false, false, true)
+		geminiToAntigravityDocForAuthWithOptions(doc, coreauth.AntigravityModelSelection{ID: "gemini"}, "p", a, antigravityRequestOptions{}, true)
 		return doc.Get("request.labels.cascade_id").String() + "/" + doc.Get("request.labels.trajectory_id").String()
 	}
 	first := run("one", "abcd", 1)

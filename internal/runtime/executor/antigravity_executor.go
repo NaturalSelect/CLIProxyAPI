@@ -137,20 +137,13 @@ func (e *AntigravityExecutor) obfuscateSensitiveWordsDoc(doc *ojson.Doc) bool {
 	return helps.ObfuscateSensitiveWordsInSystemInstructionDoc(doc, matcher)
 }
 
-func (e *AntigravityExecutor) preparePromptCloak(translated []byte, headers http.Header) *helps.AntigravityPromptCloak {
-	if e.cfg == nil || !e.cfg.Antigravity.PromptCloak {
-		return nil
-	}
-	if helps.IsAntigravityClientUserAgent(headers.Get("User-Agent")) {
-		return &helps.AntigravityPromptCloak{}
-	}
-	return helps.PrepareAntigravityPromptCloak(ojson.GetBytesNoCopy(translated, "request.contents"))
-}
-
 // NOTE: Apply prompt-cloak before obfuscation so the moved instruction stays intact.
-func (e *AntigravityExecutor) cloakSystemInstructionDoc(doc *ojson.Doc, cloak *helps.AntigravityPromptCloak) {
-	if cloak != nil {
-		cloak.Apply(doc)
+func (e *AntigravityExecutor) cloakSystemInstructionDoc(doc *ojson.Doc, prepared *antigravityPreparedRequest) {
+	if prepared.compactContinuation {
+		return
+	}
+	if prepared.promptCloak != nil {
+		prepared.promptCloak.Apply(doc)
 	} else if e.cfg != nil && e.cfg.Antigravity.IdentityConfuse {
 		helps.PrependAntigravityIdentityInstructionDoc(doc)
 	}
