@@ -1222,6 +1222,9 @@ func (m *Manager) RemoveIf(ctx context.Context, id string, predicate func(*Auth)
 	if m.deferredRefreshLog != nil {
 		delete(m.deferredRefreshLog, id)
 	}
+	if m.usageProbeCooldowns != nil {
+		delete(m.usageProbeCooldowns, id)
+	}
 	for sessionID, sessionAuths := range m.homeRuntimeAuths {
 		if sessionAuths == nil {
 			continue

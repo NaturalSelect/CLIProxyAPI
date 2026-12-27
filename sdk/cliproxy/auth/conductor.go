@@ -351,7 +351,8 @@ type Manager struct {
 	// usageRefreshCancel stops the background usage-refresh prober, if running.
 	usageRefreshCancel context.CancelFunc
 
-	usageProbeLocks sync.Map
+	usageProbeLocks     sync.Map
+	usageProbeCooldowns map[string]usageProbeCooldown
 	// refreshLocks serializes credential refresh and request-auth preparation
 	// per auth ID so concurrent refreshes, 401 recoveries, and preparations do
 	// not race the same credential.

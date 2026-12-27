@@ -32,6 +32,11 @@ const (
 	usageRefreshBetweenProbes = 5 * time.Second
 )
 
+type usageProbeCooldown struct {
+	until             time.Time
+	registrationEpoch uint64
+}
+
 // NOTE: Only probe providers with a known quota endpoint or rate-limit header parser.
 var usageRefreshProviders = map[string]bool{
 	"claude":         true,
@@ -90,11 +95,15 @@ func (m *Manager) runUsageRefreshLoop(ctx context.Context, interval time.Duratio
 // runUsageRefreshPass scans all auths once and probes every stale credential,
 // sequentially and with a short delay between calls.
 func (m *Manager) runUsageRefreshPass(ctx context.Context) {
-	now := time.Now()
+	m.runUsageRefreshPassAt(ctx, time.Now)
+}
+
+func (m *Manager) runUsageRefreshPassAt(ctx context.Context, nowFunc func() time.Time) {
+	now := nowFunc()
 	m.mu.RLock()
 	due := make([]string, 0)
 	for id, a := range m.auths {
-		if needsUsageProbe(a, now) {
+		if m.shouldProbeUsageLocked(a, now) {
 			due = append(due, id)
 		}
 	}
@@ -111,7 +120,7 @@ func (m *Manager) runUsageRefreshPass(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		m.probeUsage(ctx, authID)
+		m.probeUsageAt(ctx, authID, nowFunc)
 		if i < len(due)-1 {
 			select {
 			case <-ctx.Done():
@@ -146,13 +155,85 @@ func needsUsageProbe(a *Auth, now time.Time) bool {
 	return now.Sub(observedAt) > usageRefreshStaleAfter
 }
 
+func (m *Manager) shouldProbeUsageLocked(a *Auth, now time.Time) bool {
+	if !needsUsageProbe(a, now) {
+		return false
+	}
+	if a.Provider == "claude" {
+		if m.isUsageProbeCoolingDownLocked(a, now) || isClaudeAuthCooldownActive(a, "", now) {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *Manager) isUsageProbeCoolingDownLocked(a *Auth, now time.Time) bool {
+	if a == nil || len(m.usageProbeCooldowns) == 0 {
+		return false
+	}
+	cooldown, ok := m.usageProbeCooldowns[a.ID]
+	if !ok || cooldown.registrationEpoch != a.RegistrationEpoch {
+		return false
+	}
+	return cooldown.until.After(now)
+}
+
+func (m *Manager) setUsageProbeCooldownLocked(authID string, registrationEpoch uint64, until time.Time) {
+	if authID == "" || until.IsZero() {
+		return
+	}
+	if m.usageProbeCooldowns == nil {
+		m.usageProbeCooldowns = make(map[string]usageProbeCooldown)
+	}
+	if existing, ok := m.usageProbeCooldowns[authID]; ok && existing.registrationEpoch == registrationEpoch && existing.until.After(until) {
+		return
+	}
+	m.usageProbeCooldowns[authID] = usageProbeCooldown{
+		until:             until,
+		registrationEpoch: registrationEpoch,
+	}
+}
+
+func (m *Manager) isClaudeProbeBlocked(authID string, prepared *Auth, model string, now time.Time) bool {
+	if prepared == nil || prepared.Provider != "claude" {
+		return false
+	}
+	m.mu.RLock()
+	current := m.auths[authID]
+	blocked := current == nil || current.RegistrationEpoch != prepared.RegistrationEpoch ||
+		m.isUsageProbeCoolingDownLocked(current, now) || isClaudeAuthCooldownActive(current, model, now)
+	m.mu.RUnlock()
+	return blocked || isClaudeAuthCooldownActive(prepared, model, now)
+}
+
+func isClaudeAuthCooldownActive(a *Auth, model string, now time.Time) bool {
+	if a == nil || a.Provider != "claude" {
+		return false
+	}
+	// NOTE: Ignore token expiry so prepareRequestAuth can refresh before probing.
+	blocked, _, next := isAuthBlockedForModelWithOptions(context.Background(), a, model, now, true)
+	return blocked && next.After(now)
+}
+
+func claudeUsageProbeCooldownExpiry(execErr error, now time.Time) time.Time {
+	if retryAfter := retryAfterFromError(execErr); retryAfter != nil && *retryAfter > 0 {
+		return now.Add(*retryAfter)
+	}
+	return now.Add(usageRefreshStaleAfter)
+}
+
 // probeUsage sends one minimal real request through the auth's executor to
 // harvest fresh rate-limit response headers, then applies them the same way
 // MarkResult would. It intentionally bypasses MarkResult: a probe failure
 // must not trip cooldown/disabled state on a credential that real traffic
 // may still be relying on, and the probe itself is not "real" usage worth
-// counting toward Success/Failed telemetry.
+// counting toward Success/Failed telemetry. For Claude, HTTP 429 responses
+// still record a probe-only cooldown until expiry to avoid repeated calls.
 func (m *Manager) probeUsage(ctx context.Context, authID string) {
+	m.probeUsageAt(ctx, authID, time.Now)
+}
+
+func (m *Manager) probeUsageAt(ctx context.Context, authID string, nowFunc func() time.Time) {
 	lockValue, _ := m.usageProbeLocks.LoadOrStore(authID, &sync.Mutex{})
 	probeLock, ok := lockValue.(*sync.Mutex)
 	if !ok || probeLock == nil {
@@ -161,20 +242,21 @@ func (m *Manager) probeUsage(ctx context.Context, authID string) {
 	probeLock.Lock()
 	defer probeLock.Unlock()
 
+	now := nowFunc()
 	m.mu.RLock()
 	a := m.auths[authID]
 	var exec ProviderExecutor
+	skip := a == nil
 	if a != nil {
-		a = a.Clone()
-		exec = m.executors[executorKeyFromAuth(a)]
+		skip = !m.shouldProbeUsageLocked(a, now)
+		if !skip {
+			a = a.Clone()
+			exec = m.executors[executorKeyFromAuth(a)]
+		}
 	}
 	m.mu.RUnlock()
 
-	if a == nil || exec == nil {
-		return
-	}
-	if !needsUsageProbe(a, time.Now()) {
-		// Superseded by real traffic (or a concurrent probe) since it was queued.
+	if skip || a == nil || exec == nil {
 		return
 	}
 
@@ -184,7 +266,11 @@ func (m *Manager) probeUsage(ctx context.Context, authID string) {
 		log.Debugf("usage-refresh prober: prepare auth %s (%s) failed: %v", authID, a.Provider, errPrepare)
 		return
 	}
-	if a == nil || !needsUsageProbe(a, time.Now()) {
+	now = nowFunc()
+	if a == nil || !needsUsageProbe(a, now) {
+		return
+	}
+	if m.isClaudeProbeBlocked(authID, a, "", now) {
 		return
 	}
 
@@ -205,17 +291,34 @@ func (m *Manager) probeUsage(ctx context.Context, authID string) {
 		log.Debugf("usage-refresh prober: no probe model available for auth %s (%s)", authID, a.Provider)
 		return
 	}
+	if a.Provider == "claude" && m.isClaudeProbeBlocked(authID, a, req.Model, nowFunc()) {
+		log.Debugf("usage-refresh prober: skipping claude auth %s for model %s while in cooldown", authID, req.Model)
+		return
+	}
 
 	resp, execErr := exec.Execute(ctx, a, req, opts)
 	headers := headersFromExecResult(resp, execErr)
-	if len(headers) == 0 {
+	isClaude429 := a.Provider == "claude" && statusCodeFromError(execErr) == http.StatusTooManyRequests
+	if !isClaude429 && len(headers) == 0 {
 		log.Debugf("usage-refresh prober: probe for auth %s (%s) returned no usage headers (err=%v)", authID, a.Provider, execErr)
 		return
 	}
 
+	responseAt := nowFunc()
 	m.mu.Lock()
 	if current := m.auths[authID]; current != nil {
-		applyRateLimitHeaders(current, headers, time.Now())
+		if a.Provider == "claude" && current.RegistrationEpoch == a.RegistrationEpoch {
+			if isClaude429 {
+				until := claudeUsageProbeCooldownExpiry(execErr, responseAt)
+				m.setUsageProbeCooldownLocked(authID, a.RegistrationEpoch, until)
+				log.Debugf("usage-refresh prober: claude auth %s received 429; cooling down probes until %s", authID, until.UTC().Format(time.RFC3339))
+			} else if existing, okExisting := m.usageProbeCooldowns[authID]; okExisting && (existing.registrationEpoch != a.RegistrationEpoch || !existing.until.After(responseAt)) {
+				delete(m.usageProbeCooldowns, authID)
+			}
+		}
+		if len(headers) > 0 {
+			applyRateLimitHeaders(current, headers, responseAt)
+		}
 	}
 	m.mu.Unlock()
 }
