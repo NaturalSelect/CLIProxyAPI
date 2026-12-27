@@ -944,6 +944,10 @@ func TestCodexRefreshTransportOmitsConnectionCloseAndClosesSocket_Issue9354(t *t
 		var dialedMu sync.Mutex
 		var dialedConns []*closeNotifyingConn
 		clientTransport := server.Client().Transport.(*http.Transport).Clone()
+		// NOTE: Stub only the HEAD probe without wrapping the *http.Transport that refresh clones.
+		clientTransport.RegisterProtocol("https", wrapHeadOK(roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return nil, http.ErrSkipAltProtocol
+		})))
 		clientTransport.TLSClientConfig = clientTransport.TLSClientConfig.Clone()
 		clientTransport.TLSClientConfig.ServerName = "127.0.0.1"
 		clientTransport.Proxy = http.ProxyURL(proxyURL)
