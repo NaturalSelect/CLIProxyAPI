@@ -487,7 +487,7 @@ func TestBuildConfigChangeDetails_FlagsAndKeys(t *testing.T) {
 		QuotaExceeded:                 config.QuotaExceeded{SwitchProject: false, SwitchPreviewModel: false, AntigravityCredits: false},
 		Antigravity: config.AntigravityConfig{
 			SensitiveWords: []string{"old-word"},
-			SystemReminder: false,
+			PromptCloak:    false,
 			ConnectionPool: config.AntigravityConnectionPoolConfig{
 				Enabled:         &oldPoolEnabled,
 				IdleConnTimeout: "30s",
@@ -520,7 +520,7 @@ func TestBuildConfigChangeDetails_FlagsAndKeys(t *testing.T) {
 		QuotaExceeded:                 config.QuotaExceeded{SwitchProject: true, SwitchPreviewModel: true, AntigravityCredits: true},
 		Antigravity: config.AntigravityConfig{
 			SensitiveWords: []string{"new-word-1", "new-word-2"},
-			SystemReminder: true,
+			PromptCloak:    true,
 			ConnectionPool: config.AntigravityConnectionPoolConfig{
 				Enabled:         &newPoolEnabled,
 				IdleConnTimeout: "10s",
@@ -576,7 +576,7 @@ func TestBuildConfigChangeDetails_FlagsAndKeys(t *testing.T) {
 	expectContains(t, details, "quota-exceeded.switch-preview-model: false -> true")
 	expectContains(t, details, "quota-exceeded.antigravity-credits: false -> true")
 	expectContains(t, details, "antigravity.sensitive-words: 1 -> 2")
-	expectContains(t, details, "antigravity.system-reminder: false -> true")
+	expectContains(t, details, "antigravity.prompt-cloak: false -> true")
 	expectContains(t, details, "antigravity.connection-pool.enabled: false -> true")
 	expectContains(t, details, `antigravity.connection-pool.idle-conn-timeout: "30s" -> "10s"`)
 	expectContains(t, details, "xai.inject-x-search: false -> true")

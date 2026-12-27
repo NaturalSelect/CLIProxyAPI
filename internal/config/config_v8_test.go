@@ -15,6 +15,90 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func TestAntigravityPromptCloakMigration(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw          string
+		enabled, oauthOnly bool
+	}{
+		{"legacy", "antigravity: {system-reminder: true}", true, false},
+		{"historical OAuth", "oauth: {providers: {antigravity: {system-reminder: true}}}", true, true},
+		{"canonical OAuth", "oauth: {providers: {antigravity: {prompt-cloak: true}}}", true, true},
+		{"historical false", "oauth: {providers: {antigravity: {system-reminder: false}}}", false, true},
+		{"historical OAuth overrides global", "antigravity: {prompt-cloak: true}\noauth: {providers: {antigravity: {system-reminder: false}}}", false, true},
+		{"legacy explicit false", "antigravity: {system-reminder: true, prompt-cloak: false}", false, false},
+		{"OAuth explicit false", "oauth: {providers: {antigravity: {prompt-cloak: false, system-reminder: true}}}", false, true},
+		{"OAuth overrides legacy", "antigravity: {system-reminder: true}\noauth: {providers: {antigravity: {prompt-cloak: false}}}", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(tc.raw + "\n")
+			cfg, err := ParseConfigBytes(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Antigravity.PromptCloak != tc.enabled || cfg.OAuthOnlyFields["antigravity.prompt-cloak"] != tc.oauthOnly {
+				t.Fatalf("prompt-cloak = %v, OAuth scope = %v", cfg.Antigravity.PromptCloak, cfg.OAuthOnlyFields)
+			}
+			cleaned, _, err := NormalizeConfigLayout(raw, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Count(cleaned, []byte("system-reminder"))+bytes.Count(cleaned, []byte("prompt-cloak")) != 1 {
+				t.Fatalf("expected only the winning field after conflict cleanup: %s", cleaned)
+			}
+			migrated, archived, err := ProjectV8ConfigLayout(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(archived) != 0 || bytes.Contains(migrated, []byte("system-reminder")) {
+				t.Fatalf("old key retained or archived: %s", migrated)
+			}
+			if err = ValidateV8Config(migrated); err != nil {
+				t.Fatal(err)
+			}
+			reloaded, err := ParseConfigBytes(migrated)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if reloaded.Antigravity.PromptCloak != tc.enabled || !reloaded.OAuthOnlyFields["antigravity.prompt-cloak"] {
+				t.Fatalf("lost prompt-cloak value or scope after migration: %s", migrated)
+			}
+		})
+	}
+}
+
+func TestAntigravityPromptCloakSave(t *testing.T) {
+	for _, prefix := range []string{"", "oauth:\n  providers:\n    "} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		raw := prefix + "antigravity:\n      # keep this\n      system-reminder: true # inline\n"
+		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := LoadConfig(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Antigravity.PromptCloak = false
+		if err = SaveConfigPreserveComments(path, cfg); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(saved)
+		if strings.Contains(text, "system-reminder") || !strings.Contains(text, "# keep this") || !strings.Contains(text, "prompt-cloak: false # inline") {
+			t.Fatalf("save lost comments or failed to rename the key: %s", saved)
+		}
+		reloaded, err := LoadConfig(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reloaded.Antigravity.PromptCloak || reloaded.OAuthOnlyFields["antigravity.prompt-cloak"] != (prefix != "") {
+			t.Fatalf("save changed layout or restored old value: %s", saved)
+		}
+	}
+}
+
 func TestV8ExampleLoadsAndRoundTrips(t *testing.T) {
 	example, err := os.ReadFile(filepath.Join("..", "..", "config.example.yaml"))
 	if err != nil {

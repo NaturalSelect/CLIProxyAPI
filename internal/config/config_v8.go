@@ -31,8 +31,14 @@ var v8ClientPaths = []configPath{
 	{"codex.optimize-multi-agent-v2", "client.codex.optimize-multi-agent-v2"},
 }
 
-// Canonical upstream fields win by presence; historical OAuth fields precede globals.
-var v8SharedPaths = []configPath{
+const (
+	legacyPromptCloakKey = "system-reminder"
+	promptCloakKey       = "prompt-cloak"
+)
+
+// NOTE: Canonical fields win by presence. Historical OAuth fields precede globals.
+var v8ProviderPaths = []configPath{
+	{"oauth.providers.antigravity." + legacyPromptCloakKey, "oauth.providers.antigravity." + promptCloakKey},
 	{"oauth.providers.codex.disable-codex-cloaking", "upstream.codex.disable-codex-cloaking"},
 	{"oauth.providers.codex.stream-bootstrap-buffering", "upstream.codex.stream-bootstrap-buffering"},
 	{"oauth.providers.codex.stream-bootstrap-timeout", "upstream.codex.stream-bootstrap-timeout"},
@@ -58,7 +64,7 @@ var v8SharedPaths = []configPath{
 	{"oauth.providers.xai.inject-x-search", "upstream.xai.inject-x-search"},
 }
 
-var v8Aliases = append(append([]configPath(nil), v8ClientPaths...), v8SharedPaths...)
+var v8Aliases = append(append([]configPath(nil), v8ClientPaths...), v8ProviderPaths...)
 
 var v8SharedStructPaths = []configPath{
 	{"oauth.providers.claude.header-defaults", "upstream.claude.header-defaults"},
@@ -326,7 +332,7 @@ func (cfg *Config) UnmarshalYAML(node *yaml.Node) error {
 	cfg.ServerID = id
 	cfg.SyncServerResponseCompression()
 	cfg.OAuthOnlyFields = nil
-	source := expandConfigAliases(node)
+	source := expandConfigLayout(node)
 	for _, path := range v8Paths {
 		if strings.HasPrefix(path.current, "oauth.providers.") && yamlPath(source, path.current) != nil {
 			if cfg.OAuthOnlyFields == nil {
@@ -338,6 +344,24 @@ func (cfg *Config) UnmarshalYAML(node *yaml.Node) error {
 	return nil
 }
 
+// NOTE: Rename in place before flattening so old settings retain their scope, order and comments.
+func expandConfigLayout(node *yaml.Node) *yaml.Node {
+	root := expandConfigAliases(node)
+	for _, path := range []string{"antigravity", "oauth.providers.antigravity"} {
+		provider := yamlPath(root, path)
+		i := findMapKeyIndex(provider, legacyPromptCloakKey)
+		if i < 0 {
+			continue
+		}
+		if findMapKeyIndex(provider, promptCloakKey) >= 0 {
+			deleteYAMLPath(provider, legacyPromptCloakKey)
+		} else {
+			provider.Content[i].Value = promptCloakKey
+		}
+	}
+	return root
+}
+
 func flattenV8(node *yaml.Node) (*yaml.Node, error) {
 	if node.Kind != yaml.MappingNode {
 		return nil, fmt.Errorf("config must be a mapping")
@@ -347,7 +371,7 @@ func flattenV8(node *yaml.Node) (*yaml.Node, error) {
 	if err := validateConfigYAMLShape(node); err != nil {
 		return nil, err
 	}
-	node = expandConfigAliases(node)
+	node = expandConfigLayout(node)
 	if _, err := normalizeV8PrivateIPAlias(node, true); err != nil {
 		return nil, err
 	}
@@ -627,7 +651,7 @@ func NormalizeConfigLayoutSilent(data []byte, migrate bool) ([]byte, bool, []Arc
 		}
 		return out, true, nil, errEncode
 	}
-	root = expandConfigAliases(root)
+	root = expandConfigLayout(root)
 	doc.Content[0] = root
 	changed, err := normalizeV8PrivateIPAlias(root, migrate)
 	if err != nil {
@@ -718,6 +742,14 @@ func removeConflictingConfigPaths(root *yaml.Node) bool {
 	const oldPrivateIPs = "codex.live-media-relay.allow-private-remote-ips"
 	if yamlPath(view, "oauth.providers.codex.live-media-relay.disable-private-remote-ips") != nil {
 		changed = removeConfigPath(root, oldPrivateIPs, false)
+	}
+	// NOTE: Either OAuth spelling overrides both global spellings, even before migration.
+	provider := yamlPath(view, "oauth.providers.antigravity")
+	if findMapKeyIndex(provider, legacyPromptCloakKey) >= 0 || findMapKeyIndex(provider, promptCloakKey) >= 0 {
+		changed = removeConfigPath(root, "antigravity."+promptCloakKey, false) || changed
+		changed = removeConfigPath(root, "antigravity."+legacyPromptCloakKey, false) || changed
+	} else if yamlPath(view, "antigravity."+promptCloakKey) != nil {
+		changed = removeConfigPath(root, "antigravity."+legacyPromptCloakKey, false) || changed
 	}
 	for _, path := range append(append([]configPath(nil), v8Aliases...), v8Paths...) {
 		if legacyPath(view, path.old) != nil && yamlPath(view, path.current) != nil {

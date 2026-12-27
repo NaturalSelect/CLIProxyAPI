@@ -151,8 +151,8 @@ func BuildConfigChangeDetails(oldCfg, newCfg *config.Config) []string {
 	if oldCfg.Antigravity.IdentityConfuse != newCfg.Antigravity.IdentityConfuse {
 		changes = append(changes, fmt.Sprintf("antigravity.identity-confuse: %t -> %t", oldCfg.Antigravity.IdentityConfuse, newCfg.Antigravity.IdentityConfuse))
 	}
-	if oldCfg.Antigravity.SystemReminder != newCfg.Antigravity.SystemReminder {
-		changes = append(changes, fmt.Sprintf("antigravity.system-reminder: %t -> %t", oldCfg.Antigravity.SystemReminder, newCfg.Antigravity.SystemReminder))
+	if oldCfg.Antigravity.PromptCloak != newCfg.Antigravity.PromptCloak {
+		changes = append(changes, fmt.Sprintf("antigravity.prompt-cloak: %t -> %t", oldCfg.Antigravity.PromptCloak, newCfg.Antigravity.PromptCloak))
 	}
 	if !equalStringMap(oldCfg.Antigravity.SensitiveWordsReplace, newCfg.Antigravity.SensitiveWordsReplace) {
 		changes = append(changes, fmt.Sprintf("antigravity.sensitive-words-replace: %d -> %d", len(oldCfg.Antigravity.SensitiveWordsReplace), len(newCfg.Antigravity.SensitiveWordsReplace)))

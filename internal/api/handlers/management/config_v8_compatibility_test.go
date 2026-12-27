@@ -33,6 +33,7 @@ func TestConfigV8HistoricalFieldPaths(t *testing.T) {
 		{"oauth/providers/claude/header-defaults/stabilize-device-profile", "upstream/claude/header-defaults/stabilize-device-profile", "true"},
 		{"oauth/providers/claude/claude-code/disable-cloaking-model-list", "upstream/claude/disable-cloaking-model-list", "false"},
 		{"oauth/providers/xai/inject-x-search", "upstream/xai/inject-x-search", "true"},
+		{"oauth/providers/antigravity/system-reminder", "oauth/providers/antigravity/prompt-cloak", "true"},
 		{"oauth/providers/codex/optimize-multi-agent-v2", "client/codex/optimize-multi-agent-v2", "true"},
 	} {
 		t.Run(tc.historical, func(t *testing.T) {
@@ -80,6 +81,39 @@ func TestConfigV8HistoricalFieldPaths(t *testing.T) {
 				t.Fatalf("saved historical aliases: %v", err)
 			}
 		})
+	}
+}
+
+func TestConfigV8AntigravityPromptCloak(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(file, []byte("oauth: {providers: {antigravity: {system-reminder: true}}}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadConfig(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{cfg: cfg, configFilePath: file}
+	router := gin.New()
+	router.GET("/v8/management/config/*path", h.ConfigV8)
+	router.PATCH("/v8/management/config/*path", h.ConfigV8)
+	const path = "/v8/management/config/oauth/providers/antigravity"
+	view := httptest.NewRecorder()
+	router.ServeHTTP(view, httptest.NewRequest(http.MethodGet, path, nil))
+	if view.Code != http.StatusOK || view.Body.String() != `{"prompt-cloak":true}` {
+		t.Fatalf("unexpected provider view: %s", view.Body.String())
+	}
+	patch := httptest.NewRecorder()
+	router.ServeHTTP(patch, httptest.NewRequest(http.MethodPatch, path, strings.NewReader(`{"system-reminder":false}`)))
+	if patch.Code != http.StatusOK {
+		t.Fatal(patch.Body.String())
+	}
+	saved, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(saved), "system-reminder") || !strings.Contains(string(saved), "prompt-cloak: false") {
+		t.Fatalf("historical patch did not update the canonical field: %s", saved)
 	}
 }
 

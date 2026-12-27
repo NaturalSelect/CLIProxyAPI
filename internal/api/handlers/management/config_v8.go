@@ -75,7 +75,7 @@ func (h *Handler) ConfigV8(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "invalid_config", "message": errID.Error()})
 			return
 		}
-		config.ProjectV8ConfigAliases(root, strings.Join(parts, "."))
+		config.ProjectV8ConfigAliases(root, strings.Join(parts, "."), false)
 		if !yamlRequest {
 			if servers := configV8Node(root, v8ICEServersPath); servers != nil && servers.Kind == yaml.SequenceNode {
 				for _, server := range servers.Content {
@@ -113,7 +113,7 @@ func (h *Handler) ConfigV8(c *gin.Context) {
 	}
 	var rootUpdate []byte
 	before := cloneConfigV8Node(root)
-	config.ProjectV8ConfigAliases(root, strings.Join(parts, "."))
+	config.ProjectV8ConfigAliases(root, strings.Join(parts, "."), true)
 	if c.Request.Method == http.MethodDelete {
 		if len(parts) == 0 {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "cannot_delete_config"})

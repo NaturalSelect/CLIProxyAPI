@@ -1727,15 +1727,15 @@ func TestAntigravityDefaultFingerprintsObfuscatesSystemInstructionOnly(t *testin
 	}
 }
 
-func TestAntigravitySystemReminderKeepsMovedTextUnobfuscated(t *testing.T) {
+func TestAntigravityPromptCloakKeepsMovedTextUnobfuscated(t *testing.T) {
 	executor := NewAntigravityExecutor(&config.Config{
-		Antigravity: config.AntigravityConfig{SystemReminder: true, SensitiveWords: []string{"proxy"}},
+		Antigravity: config.AntigravityConfig{PromptCloak: true, SensitiveWords: []string{"proxy"}},
 	})
 	payload := []byte(`{"request":{"systemInstruction":{"parts":[{"text":"Use proxy safely"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
 
 	got := executor.cloakSystemInstruction(payload)
 
-	if reminder := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); reminder != "<EPHEMERAL_MESSAGE>\n"+helps.AntigravitySystemReminderBasePrefix+"Use proxy safely\n</EPHEMERAL_MESSAGE>" {
+	if reminder := ojson.GetBytes(got, "request.contents.0.parts.0.text").String(); reminder != "<EPHEMERAL_MESSAGE>\n"+helps.AntigravityPromptCloakBasePrefix+"Use proxy safely\n</EPHEMERAL_MESSAGE>" {
 		t.Fatalf("reminder = %q, want unobfuscated moved text", reminder)
 	}
 	static := ojson.GetBytes(got, "request.systemInstruction.parts.0.text").String()
@@ -1744,9 +1744,9 @@ func TestAntigravitySystemReminderKeepsMovedTextUnobfuscated(t *testing.T) {
 	}
 }
 
-func TestAntigravitySystemReminderWrapsUserTextUnlessNativeClient(t *testing.T) {
+func TestAntigravityPromptCloakWrapsUserTextUnlessNativeClient(t *testing.T) {
 	executor := NewAntigravityExecutor(&config.Config{
-		Antigravity: config.AntigravityConfig{SystemReminder: true},
+		Antigravity: config.AntigravityConfig{PromptCloak: true},
 	})
 	payload := []byte(`{"request":{"systemInstruction":{"parts":[{"text":"Rules"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
 
@@ -1778,9 +1778,9 @@ func TestAntigravitySystemReminderWrapsUserTextUnlessNativeClient(t *testing.T) 
 	}
 }
 
-func TestAntigravitySystemReminderDoesNotDuplicateIdentity(t *testing.T) {
+func TestAntigravityPromptCloakDoesNotDuplicateIdentity(t *testing.T) {
 	executor := NewAntigravityExecutor(&config.Config{
-		Antigravity: config.AntigravityConfig{SystemReminder: true, IdentityConfuse: true},
+		Antigravity: config.AntigravityConfig{PromptCloak: true, IdentityConfuse: true},
 	})
 	payload := []byte(`{"request":{"systemInstruction":{"parts":[{"text":"Rules"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
 
@@ -1791,7 +1791,7 @@ func TestAntigravitySystemReminderDoesNotDuplicateIdentity(t *testing.T) {
 	}
 }
 
-func TestAntigravitySystemReminderDisabledKeepsLegacyCloaking(t *testing.T) {
+func TestAntigravityPromptCloakDisabledKeepsLegacyCloaking(t *testing.T) {
 	cfg := &config.Config{Antigravity: config.AntigravityConfig{IdentityConfuse: true, SensitiveWords: []string{"proxy"}}}
 	executor := NewAntigravityExecutor(cfg)
 	payload := []byte(`{"request":{"systemInstruction":{"parts":[{"text":"Use proxy safely"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`)
@@ -1807,7 +1807,7 @@ func TestAntigravitySystemReminderDisabledKeepsLegacyCloaking(t *testing.T) {
 	}
 }
 
-func TestAntigravityStreamMovesSystemInstructionToReminder(t *testing.T) {
+func TestAntigravityPromptCloakAppliesToStream(t *testing.T) {
 	captured := make(chan []byte, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, errRead := io.ReadAll(r.Body)
@@ -1822,7 +1822,7 @@ func TestAntigravityStreamMovesSystemInstructionToReminder(t *testing.T) {
 	defer server.Close()
 
 	executor := NewAntigravityExecutor(&config.Config{
-		Antigravity:  config.AntigravityConfig{SystemReminder: true},
+		Antigravity:  config.AntigravityConfig{PromptCloak: true},
 		RequestRetry: 1,
 	})
 	result, errExecute := executor.ExecuteStream(context.Background(), &cliproxyauth.Auth{
@@ -1849,7 +1849,7 @@ func TestAntigravityStreamMovesSystemInstructionToReminder(t *testing.T) {
 	}
 
 	body := <-captured
-	if got := ojson.GetBytes(body, "request.contents.0.parts.0.text").String(); got != "<EPHEMERAL_MESSAGE>\n"+helps.AntigravitySystemReminderBasePrefix+"Answer in French.\n</EPHEMERAL_MESSAGE>" {
+	if got := ojson.GetBytes(body, "request.contents.0.parts.0.text").String(); got != "<EPHEMERAL_MESSAGE>\n"+helps.AntigravityPromptCloakBasePrefix+"Answer in French.\n</EPHEMERAL_MESSAGE>" {
 		t.Fatalf("first user part = %q; body=%s", got, body)
 	}
 	if got := ojson.GetBytes(body, "request.contents.0.parts.1.text").String(); got != "<USER_REQUEST>\nhello\n</USER_REQUEST>" {
@@ -1860,7 +1860,7 @@ func TestAntigravityStreamMovesSystemInstructionToReminder(t *testing.T) {
 	}
 }
 
-func TestAntigravitySystemReminderAppliesToClaudeTarget(t *testing.T) {
+func TestAntigravityPromptCloakAppliesToClaudeTarget(t *testing.T) {
 	payload := []byte(`{"model":"claude-sonnet-4-6","max_tokens":64,"system":"Answer in French.","messages":[{"role":"user","content":[{"type":"text","text":"hello"}]}]}`)
 	sse := "data: {\"response\":{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}]}}\n\n"
 
@@ -1915,7 +1915,7 @@ func TestAntigravitySystemReminderAppliesToClaudeTarget(t *testing.T) {
 			defer server.Close()
 
 			executor := NewAntigravityExecutor(&config.Config{
-				Antigravity:  config.AntigravityConfig{SystemReminder: true},
+				Antigravity:  config.AntigravityConfig{PromptCloak: true},
 				RequestRetry: 1,
 			})
 			auth := testAntigravityAuth(server.URL)
@@ -1934,7 +1934,7 @@ func TestAntigravitySystemReminderAppliesToClaudeTarget(t *testing.T) {
 			}
 
 			body := <-captured
-			if got := ojson.GetBytes(body, "request.contents.0.parts.0.text").String(); got != "<EPHEMERAL_MESSAGE>\n"+helps.AntigravitySystemReminderBasePrefix+"Answer in French.\n</EPHEMERAL_MESSAGE>" {
+			if got := ojson.GetBytes(body, "request.contents.0.parts.0.text").String(); got != "<EPHEMERAL_MESSAGE>\n"+helps.AntigravityPromptCloakBasePrefix+"Answer in French.\n</EPHEMERAL_MESSAGE>" {
 				t.Fatalf("first user part = %q; body=%s", got, body)
 			}
 			if got := ojson.GetBytes(body, "request.contents.0.parts.1.text").String(); got != "<USER_REQUEST>\nhello\n</USER_REQUEST>" {

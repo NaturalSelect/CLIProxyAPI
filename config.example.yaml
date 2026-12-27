@@ -1421,7 +1421,7 @@ oauth:
     # Antigravity provider behavior.
     antigravity:
       # identity-confuse: false       # optional: prepend the native Antigravity identity to the system instruction
-      # system-reminder: false        # optional: move the real system prompt into an <EPHEMERAL_MESSAGE> at the start of the
+      # prompt-cloak: false           # optional: move the real system prompt into an <EPHEMERAL_MESSAGE> at the start of the
                                     # first user turn; systemInstruction keeps only the Antigravity identity plus the stock
                                     # note telling the model to follow such messages strictly. Moved text is not obfuscated.
                                     # User text in every user turn is wrapped in <USER_REQUEST>, as the Antigravity client does,
@@ -1621,6 +1621,8 @@ plugins:
 # fields remain in their old locations until a successful v8 configuration write.
 # When manually mixing layouts, a present new field wins over its legacy equivalent.
 # To deliberately use an old field again, remove its corresponding new field first.
+# Antigravity accepts system-reminder in either layout and writes prompt-cloak on save.
+# Within the same block, prompt-cloak takes precedence even when set to false.
 # Client keys moved from the old api-keys list to access.api-keys; the new root
 # api-keys is reserved for provider groups. These cannot share one YAML key.
 #

@@ -53,7 +53,7 @@ func renderConfigSave(data []byte, persistCfg *Config, migrating bool) ([]byte, 
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	layout = expandConfigAliases(layout)
+	layout = expandConfigLayout(layout)
 	migrating = migrating || IsV8ConfigLayout(layout)
 	original.Content[0] = flat
 

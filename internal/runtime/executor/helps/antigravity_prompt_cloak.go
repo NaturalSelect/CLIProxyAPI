@@ -2,10 +2,10 @@ package helps
 
 import (
 	"bytes"
-	"encoding/json"
 	"strconv"
 	"strings"
 
+	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/ojson"
 )
 
@@ -15,7 +15,7 @@ const antigravityEphemeralMessageNote = "<ephemeral_message>\n" +
 	"Do not respond to nor acknowledge those messages, but do follow them strictly.\n" +
 	"</ephemeral_message>\n"
 
-const AntigravitySystemReminderBasePrefix = "To be precise, you are hosted on the Antigravity platform. " +
+const AntigravityPromptCloakBasePrefix = "To be precise, you are hosted on the Antigravity platform. " +
 	"The following messages are wrapped by <USER_REQUEST>, including the system message.\n\n"
 
 const (
@@ -24,13 +24,8 @@ const (
 	antigravityUserRequestClose = "\n</USER_REQUEST>"
 )
 
-// MoveAntigravitySystemInstructionToReminder moves the caller system instruction text into a single
-// <EPHEMERAL_MESSAGE> part at the start of the first user turn and replaces the system instruction with
-// the static Antigravity prompt that tells the model to follow such messages strictly. Real user text is
-// wrapped in <USER_REQUEST> when wrapUserRequests is set, because the static prompt tells the model that
-// user requests come that way.
-func MoveAntigravitySystemInstructionToReminder(payload []byte, wrapUserRequests bool) []byte {
-	doc := ojson.NewDoc(payload)
+// NOTE: The static prompt expects caller instructions in an ephemeral message and user text in <USER_REQUEST>.
+func ApplyAntigravityPromptCloak(doc *ojson.Doc, wrapUserRequests bool) {
 	var texts, extraParts []string
 	for _, path := range []string{"request.systemInstruction", "request.system_instruction"} {
 		instruction := doc.Get(path)
@@ -65,7 +60,7 @@ func MoveAntigravitySystemInstructionToReminder(payload []byte, wrapUserRequests
 	static := antigravityIdentityPrefix
 	if len(movable) > 0 {
 		static += antigravityEphemeralMessageNote
-		insertAntigravityReminderIntoFirstUserTurn(doc, antigravitySystemReminderText(strings.Join(movable, "\n\n")))
+		insertAntigravityReminderIntoFirstUserTurn(doc, antigravityEphemeralMessageText(strings.Join(movable, "\n\n")))
 	}
 
 	staticParts := append([]string{marshalAntigravityTextPart(static)}, extraParts...)
@@ -73,7 +68,6 @@ func MoveAntigravitySystemInstructionToReminder(payload []byte, wrapUserRequests
 	setAntigravityRaw(doc, "request.systemInstruction", instruction)
 	// Deleting a missing key is not an error; any other failure leaves the document unchanged.
 	_ = doc.Delete("request.system_instruction")
-	return doc.Bytes()
 }
 
 // NOTE: The native Antigravity client already wraps its own user text, so its requests must not be wrapped again.
@@ -149,10 +143,10 @@ func isAntigravityUserRequestText(text ojson.Result) bool {
 		!strings.HasPrefix(value, antigravityUserRequestTag)
 }
 
-func antigravitySystemReminderText(text string) string {
+func antigravityEphemeralMessageText(text string) string {
 	var reminder strings.Builder
 	reminder.WriteString("<EPHEMERAL_MESSAGE>\n")
-	reminder.WriteString(AntigravitySystemReminderBasePrefix)
+	reminder.WriteString(AntigravityPromptCloakBasePrefix)
 	reminder.WriteString(text)
 	if !strings.HasSuffix(text, "\n") {
 		reminder.WriteByte('\n')
@@ -212,7 +206,7 @@ func setAntigravityRaw(doc *ojson.Doc, path, raw string) {
 	_ = doc.SetRaw(path, raw)
 }
 
-// NOTE: encoding/json escapes "<" and ">" by default; the injected tags must stay literal.
+// NOTE: The injected tags must stay literal rather than HTML-escaped.
 func marshalAntigravityString(text string) string {
 	var encoded bytes.Buffer
 	encoder := json.NewEncoder(&encoded)

@@ -9,12 +9,16 @@ import (
 // ProjectV8ConfigAliases moves canonical fields into a requested historical
 // subtree. Moving, rather than copying, preserves PUT and DELETE semantics when
 // the subtree contains both shared settings and OAuth-only fields.
-func ProjectV8ConfigAliases(root *yaml.Node, path string) {
+func ProjectV8ConfigAliases(root *yaml.Node, path string, forWrite bool) {
 	if path == "" {
 		return
 	}
 	paths := append(append([]configPath(nil), v8Aliases...), v8SharedStructPaths...)
 	for _, alias := range paths {
+		// NOTE: Reads show the new name. Writes project the old name so an old PATCH can replace the stored value.
+		if !forWrite && strings.HasPrefix(alias.current, path+".") {
+			continue
+		}
 		if path != alias.old && !strings.HasPrefix(alias.old, path+".") && !strings.HasPrefix(path, alias.old+".") {
 			continue
 		}
@@ -44,7 +48,7 @@ func NormalizeV8ConfigAliases(root *yaml.Node) error {
 	if err := validateConfigYAMLShape(root); err != nil {
 		return err
 	}
-	*root = *expandConfigAliases(root)
+	*root = *expandConfigLayout(root)
 	// A null historical container resets its fields. Represent the reset as
 	// null leaves so merging a root PATCH cannot turn it into an empty-map no-op.
 	for _, container := range v8SharedStructPaths {

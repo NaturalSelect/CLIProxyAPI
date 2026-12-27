@@ -136,22 +136,15 @@ func (e *AntigravityExecutor) obfuscateSensitiveWordsDoc(doc *ojson.Doc) bool {
 	return helps.ObfuscateSensitiveWordsInSystemInstructionDoc(doc, matcher)
 }
 
-// cloakSystemInstructionDoc applies the Antigravity system instruction cloaking:
-// system-reminder mode moves the caller instruction into the first user turn,
-// otherwise identity-confuse prepends the native identity. Sensitive words are
-// then obfuscated in the system instruction only, so reminder text stays intact.
-// User text is wrapped in <USER_REQUEST> unless the caller is the native Antigravity
-// client, which does that itself.
-// It returns the document to continue with, which is a new document when the
-// system-reminder rewrite ran.
+// NOTE: Apply prompt-cloak before obfuscation so the moved instruction stays intact.
 func (e *AntigravityExecutor) cloakSystemInstructionDoc(doc *ojson.Doc, headers http.Header) *ojson.Doc {
 	if doc == nil {
 		return doc
 	}
 	if e != nil && e.cfg != nil {
-		if e.cfg.Antigravity.SystemReminder {
+		if e.cfg.Antigravity.PromptCloak {
 			wrapUserRequests := !helps.IsAntigravityClientUserAgent(headers.Get("User-Agent"))
-			doc = ojson.NewDoc(helps.MoveAntigravitySystemInstructionToReminder(doc.Bytes(), wrapUserRequests))
+			helps.ApplyAntigravityPromptCloak(doc, wrapUserRequests)
 		} else if e.cfg.Antigravity.IdentityConfuse {
 			helps.PrependAntigravityIdentityInstructionDoc(doc)
 		}
