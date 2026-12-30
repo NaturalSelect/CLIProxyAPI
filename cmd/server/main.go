@@ -79,6 +79,12 @@ func logStartupErrorf(format string, args ...any) {
 	log.Errorf(format, args...)
 }
 
+func printWeightUsage(out io.Writer) {
+	_, _ = fmt.Fprintf(out, "  %s weight MULTIPLIER[*COUNT] ...\n", os.Args[0])
+	_, _ = fmt.Fprintf(out, "  %s --weight MULTIPLIER[*COUNT] ...\n", os.Args[0])
+	_, _ = fmt.Fprintf(out, "    Print integer credential weights and exit. Example: %s weight 1 '1.2*2' 1.5\n", os.Args[0])
+}
+
 // run finishes deferred cleanup before main applies the process exit status.
 func run() (exitStatus int) {
 	log.SetOutput(os.Stderr)
@@ -108,6 +114,19 @@ func run() (exitStatus int) {
 			Exclude:     exclude,
 		})
 		return code
+	}
+
+	if len(os.Args) > 1 && (os.Args[1] == "weight" || os.Args[1] == "--weight") {
+		args := os.Args[2:]
+		if len(args) == 0 {
+			printWeightUsage(os.Stderr)
+			return 2
+		}
+		if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+			printWeightUsage(os.Stdout)
+			return 0
+		}
+		return cmd.DoCredentialWeights(args)
 	}
 
 	// Command-line flags to control the application's behavior.
@@ -192,6 +211,7 @@ func run() (exitStatus int) {
 	flag.CommandLine.Usage = func() {
 		out := flag.CommandLine.Output()
 		_, _ = fmt.Fprintf(out, "Usage of %s\n", os.Args[0])
+		printWeightUsage(out)
 		flag.CommandLine.VisitAll(func(f *flag.Flag) {
 			if f.Name == "password" {
 				return

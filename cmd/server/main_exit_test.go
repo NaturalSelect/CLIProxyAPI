@@ -75,6 +75,52 @@ func writeTestServerConfig(t *testing.T, dir string, port int) string {
 	return configPath
 }
 
+func TestCredentialWeightCommand(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"repeat", []string{"1", "1.2*2", "1.5"}, "10 12 12 15\n"},
+		{"missing multipliers", nil, ""},
+		{"repeat first", []string{"0.25*3", "1", "1.5*2"}, "25 25 25 100 150 150\n"},
+		{"invalid multiplier", []string{"1", "bad"}, ""},
+		{"missing count", []string{"1.2*"}, ""},
+		{"zero count", []string{"1.2*0"}, ""},
+		{"fractional count", []string{"1.2*1.5"}, ""},
+		{"nested repeat", []string{"1.2*2*2"}, ""},
+		{"too many credentials", []string{"1*100000", "2"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			command, stdout, stderr := newServerExitCommand(t, t.TempDir(), append([]string{"weight"}, tc.args...)...)
+			err := command.Run()
+			if tc.want == "" {
+				if command.ProcessState == nil || command.ProcessState.ExitCode() != 2 || stdout.Len() != 0 || stderr.Len() == 0 {
+					t.Fatalf("expected usage error, got err=%v stdout=%q stderr=%q", err, stdout, stderr)
+				}
+				return
+			}
+			if err != nil || stdout.String() != tc.want || stderr.Len() != 0 {
+				t.Fatalf("err=%v stdout=%q stderr=%q, want %q", err, stdout, stderr, tc.want)
+			}
+		})
+	}
+}
+
+func TestCredentialWeightFlag(t *testing.T) {
+	command, stdout, stderr := newServerExitCommand(t, t.TempDir(), "--weight", "1", "1.2*2", "1.5")
+	if err := command.Run(); err != nil || stdout.String() != "10 12 12 15\n" || stderr.Len() != 0 {
+		t.Fatalf("--weight: err=%v stdout=%q stderr=%q", err, stdout, stderr)
+	}
+}
+
+func TestBareMultipliersDoNotInvokeWeightCalculator(t *testing.T) {
+	command, stdout, stderr := newServerExitCommand(t, t.TempDir(), "1", "1.2*2", "1.5")
+	if err := command.Run(); err == nil || !strings.Contains(stderr.String(), "failed to load config") {
+		t.Fatalf("expected normal startup with missing config, got err=%v stdout=%q stderr=%q", err, stdout, stderr)
+	}
+}
+
 func TestMissingConfigExitsWithFailure(t *testing.T) {
 	dir := t.TempDir()
 	missingPath := filepath.Join(dir, "missing.yaml")

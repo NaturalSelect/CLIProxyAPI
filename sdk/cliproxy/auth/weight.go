@@ -8,6 +8,49 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/credentialweight"
 )
 
+// NOTE: WeightsFromMultipliers uses a common decimal scale so integer weights preserve the input ratios exactly.
+func WeightsFromMultipliers(multipliers []string) ([]int64, error) {
+	weights := make([]int64, len(multipliers))
+	places := make([]int, len(multipliers))
+	maxPlaces := 0
+	for i, value := range multipliers {
+		whole, fraction, _ := strings.Cut(value, ".")
+		if whole == "" && fraction != "" {
+			whole = "0"
+		}
+		fraction = strings.TrimRight(fraction, "0")
+		digits, err := strconv.ParseUint(whole+fraction, 10, 63)
+		if err != nil {
+			return nil, fmt.Errorf("multiplier %d must be a non-negative decimal", i+1)
+		}
+		weights[i] = int64(digits)
+		places[i] = len(fraction)
+		maxPlaces = max(maxPlaces, places[i])
+	}
+
+	hasPositive := false
+	for i, weight := range weights {
+		if weight == 0 {
+			continue
+		}
+		hasPositive = true
+		for p := places[i]; p < maxPlaces; p++ {
+			if weight > credentialweight.Max/10 {
+				return nil, fmt.Errorf("multiplier %d scales above the maximum weight of %d", i+1, credentialweight.Max)
+			}
+			weight *= 10
+		}
+		if _, err := credentialweight.Normalize(weight); err != nil {
+			return nil, fmt.Errorf("multiplier %d: %w", i+1, err)
+		}
+		weights[i] = weight
+	}
+	if !hasPositive {
+		return nil, fmt.Errorf("at least one multiplier must be positive")
+	}
+	return weights, nil
+}
+
 // ValidateAuthWeight validates every explicit credential weight source.
 func ValidateAuthWeight(auth *Auth) error {
 	if auth == nil {

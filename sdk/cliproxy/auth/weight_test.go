@@ -1,10 +1,40 @@
 package auth
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/MoeForge/moego/json"
 )
+
+func TestWeightsFromMultipliers(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		values []string
+		want   []int64
+	}{
+		{"relative weights", []string{"1", "1.2", "1.5"}, []int64{10, 12, 15}},
+		{"mixed precision", []string{".5", "1.1500", "2", "0"}, []int64{50, 115, 200, 0}},
+		{"already integral", []string{"10", "12.0", "15"}, []int64{10, 12, 15}},
+		{"maximum", []string{"1", "0.000001"}, []int64{1000000, 1}},
+		{"scaled above maximum", []string{"1", "0.0000001"}, nil},
+		{"above maximum", []string{"1000001"}, nil},
+		{"empty", []string{""}, nil},
+		{"all zero", []string{"0", ".0"}, nil},
+		{"negative", []string{"1", "-2"}, nil},
+		{"invalid decimal", []string{"1.2.3"}, nil},
+		{"not finite", []string{"NaN"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := WeightsFromMultipliers(tc.values)
+			if (err != nil) != (tc.want == nil) || !slices.Equal(got, tc.want) {
+				t.Fatalf("WeightsFromMultipliers(%v) = %v, %v, want %v", tc.values, got, err, tc.want)
+			}
+		})
+	}
+}
 
 func TestValidateAuthWeight(t *testing.T) {
 	t.Parallel()
