@@ -1247,8 +1247,8 @@ func (s *FillFirstSelector) Pick(ctx context.Context, provider, model string, op
 	return available[0], nil
 }
 
-// NOTE: UsageAwareSelector multiplies usage scores by credential weight before tiering.
-// Scores capped at 1 compete equally, regardless of the original weights.
+// NOTE: UsageAwareSelector scales scores relative to the highest eligible weight
+// so equal weights preserve the original usage tiers.
 type UsageAwareSelector struct{}
 
 // Pick draws one available auth using Ceph CRUSH's "straw2" algorithm: every
@@ -1280,13 +1280,10 @@ func (s *UsageAwareSelector) Pick(ctx context.Context, provider, model string, o
 	}
 	available = preferCodexWebsocketAuths(ctx, provider, available)
 
-	scores := make([]float64, len(available))
+	scores := maxScaledUsageScores(available, model, now)
 	topTier := 0
-	for i, candidate := range available {
-		scores[i] = usageAwareScore(candidate, model, now)
-		if tier := usageScoreTier(scores[i]); tier > topTier {
-			topTier = tier
-		}
+	for _, score := range scores {
+		topTier = max(topTier, usageScoreTier(score))
 	}
 
 	pool, poolScores := available, scores

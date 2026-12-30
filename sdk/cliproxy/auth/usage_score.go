@@ -19,7 +19,21 @@ type usageWindow struct {
 	resetAt     string
 }
 
-// NOTE: The most constrained window gates the credential. Tiering and the draw share the same capped score.
+// NOTE: Only eligible, positive-weight credentials set the scale for this draw.
+func maxScaledUsageScores(available []*Auth, model string, now time.Time) []float64 {
+	scores := make([]float64, len(available))
+	var maxWeight float64
+	for i, auth := range available {
+		scores[i] = float64(authWeight(auth))
+		maxWeight = max(maxWeight, scores[i])
+	}
+	for i, weight := range scores {
+		scores[i] = usageAwareScore(available[i], model, now) * (weight / maxWeight)
+	}
+	return scores
+}
+
+// NOTE: The most constrained usage window determines the base score.
 func usageAwareScore(auth *Auth, model string, now time.Time) float64 {
 	base := defaultUsageAwareScore
 	for i, window := range usageWindowsForAuth(auth, model) {
@@ -28,7 +42,7 @@ func usageAwareScore(auth *Auth, model string, now time.Time) float64 {
 			base = score
 		}
 	}
-	return math.Min(1, base*float64(authWeight(auth)))
+	return base
 }
 
 // usageWindowsForAuth extracts every known utilization window for auth's provider

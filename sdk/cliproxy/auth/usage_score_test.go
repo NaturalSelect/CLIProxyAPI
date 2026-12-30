@@ -272,11 +272,12 @@ func TestUsageWindowScore_DominanceMatrix(t *testing.T) {
 	t.Log(b.String())
 }
 
-func TestUsageAwareScore_CredentialWeight(t *testing.T) {
+func TestMaxScaledUsageScores_CredentialWeight(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	measured := map[string]any{"7d_utilization": 50}
+	peer := &Auth{Attributes: map[string]string{AttributeWeight: "4"}}
 	for _, tc := range []struct {
 		name       string
 		limits     map[string]any
@@ -284,21 +285,38 @@ func TestUsageAwareScore_CredentialWeight(t *testing.T) {
 		metadata   map[string]any
 		want       float64
 	}{
-		{name: "default", limits: measured, want: 0.45},
-		{name: "explicit one", limits: measured, attributes: map[string]string{AttributeWeight: "1"}, want: 0.45},
-		{name: "metadata", limits: measured, metadata: map[string]any{AttributeWeight: 2}, want: 0.90},
-		{name: "attribute takes precedence", limits: measured, attributes: map[string]string{AttributeWeight: "2"}, metadata: map[string]any{AttributeWeight: 3}, want: 0.90},
-		{name: "worst window", limits: map[string]any{"7d_utilization": 20, "7d_oi_utilization": 80}, attributes: map[string]string{AttributeWeight: "2"}, want: 0.36},
-		{name: "unmeasured", attributes: map[string]string{AttributeWeight: "2"}, want: 1},
-		{name: "capped", limits: measured, attributes: map[string]string{AttributeWeight: "3"}, want: 1},
+		{name: "default", limits: measured, want: 0.1125},
+		{name: "explicit one", limits: measured, attributes: map[string]string{AttributeWeight: "1"}, want: 0.1125},
+		{name: "metadata", limits: measured, metadata: map[string]any{AttributeWeight: 2}, want: 0.225},
+		{name: "attribute takes precedence", limits: measured, attributes: map[string]string{AttributeWeight: "2"}, metadata: map[string]any{AttributeWeight: 3}, want: 0.225},
+		{name: "worst window", limits: map[string]any{"7d_utilization": 20, "7d_oi_utilization": 80}, attributes: map[string]string{AttributeWeight: "2"}, want: 0.09},
+		{name: "unmeasured", attributes: map[string]string{AttributeWeight: "2"}, want: 0.25},
+		{name: "equal weights", limits: measured, attributes: map[string]string{AttributeWeight: "4"}, want: 0.45},
+		{name: "highest weight", limits: measured, attributes: map[string]string{AttributeWeight: "1000000"}, want: 0.45},
 		{name: "exhausted", limits: map[string]any{"7d_utilization": 100}, attributes: map[string]string{AttributeWeight: "1000000"}, want: 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			auth := &Auth{Provider: "claude", RateLimits: tc.limits, Attributes: tc.attributes, Metadata: tc.metadata}
-			if got := usageAwareScore(auth, "", now); !floatsClose(got, tc.want, 1e-9) {
-				t.Fatalf("usageAwareScore() = %v, want %v", got, tc.want)
+			scores := maxScaledUsageScores([]*Auth{auth, peer}, "", now)
+			if !floatsClose(scores[0], tc.want, 1e-9) {
+				t.Fatalf("scaled score = %v, want %v", scores[0], tc.want)
 			}
 		})
+	}
+}
+
+func TestMaxScaledUsageScores_PreservesWeightRatios(t *testing.T) {
+	t.Parallel()
+
+	for _, weights := range [][2]int{{1, 2}, {10, 20}, {500000, 1000000}} {
+		auths := []*Auth{
+			{Provider: "claude", RateLimits: map[string]any{"7d_utilization": 20}, Metadata: map[string]any{AttributeWeight: weights[0]}},
+			{Provider: "claude", RateLimits: map[string]any{"7d_utilization": 50}, Metadata: map[string]any{AttributeWeight: weights[1]}},
+		}
+		scores := maxScaledUsageScores(auths, "", time.Time{})
+		if !floatsClose(scores[0], 0.36, 1e-9) || !floatsClose(scores[1], 0.45, 1e-9) {
+			t.Fatalf("weights %v: scores = %v, want [0.36 0.45]", weights, scores)
+		}
 	}
 }
 

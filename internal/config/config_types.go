@@ -1205,7 +1205,7 @@ type ClaudeKey struct {
 	// Higher values are preferred; defaults to 0.
 	Priority int `yaml:"priority,omitempty" json:"priority,omitempty"`
 
-	// NOTE: Weight sets the weighted-round-robin share or multiplies the usage-aware score, capped at 1.
+	// NOTE: Weight sets the weighted-round-robin share. Usage-aware scales scores by weight / highest eligible weight.
 	// Both strategies exclude non-positive weights. Default 1, maximum 1,000,000.
 	Weight *int `yaml:"weight,omitempty" json:"weight,omitempty"`
 
@@ -1333,7 +1333,7 @@ type CodexKey struct {
 	// Higher values are preferred; defaults to 0.
 	Priority int `yaml:"priority,omitempty" json:"priority,omitempty"`
 
-	// NOTE: Weight sets the weighted-round-robin share or multiplies the usage-aware score, capped at 1.
+	// NOTE: Weight sets the weighted-round-robin share. Usage-aware scales scores by weight / highest eligible weight.
 	// Both strategies exclude non-positive weights. Default 1, maximum 1,000,000.
 	Weight *int `yaml:"weight,omitempty" json:"weight,omitempty"`
 
@@ -1468,7 +1468,7 @@ type GeminiKey struct {
 	// Higher values are preferred; defaults to 0.
 	Priority int `yaml:"priority,omitempty" json:"priority,omitempty"`
 
-	// NOTE: Weight sets the weighted-round-robin share or multiplies the usage-aware score, capped at 1.
+	// NOTE: Weight sets the weighted-round-robin share. Usage-aware scales scores by weight / highest eligible weight.
 	// Both strategies exclude non-positive weights. Default 1, maximum 1,000,000.
 	Weight *int `yaml:"weight,omitempty" json:"weight,omitempty"`
 
@@ -1623,7 +1623,7 @@ type OpenAICompatibilityAPIKey struct {
 	// AccountID optionally overrides the provider-level logical account identifier for this key.
 	AccountID string `yaml:"account-id,omitempty" json:"account-id,omitempty"`
 
-	// NOTE: Weight sets the weighted-round-robin share or multiplies the usage-aware score, capped at 1.
+	// NOTE: Weight sets the weighted-round-robin share. Usage-aware scales scores by weight / highest eligible weight.
 	// Both strategies exclude non-positive weights. Default 1, maximum 1,000,000.
 	Weight *int `yaml:"weight,omitempty" json:"weight,omitempty"`
 

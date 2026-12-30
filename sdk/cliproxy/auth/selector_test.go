@@ -235,7 +235,30 @@ func TestUsageAwareSelectorPick_WeightsBeforeTiering(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.ID != "weighted" {
-		t.Fatalf("Pick() = %q, want weighted (0.45 * 2 outranks 0.72)", got.ID)
+		t.Fatalf("Pick() = %q, want weighted (0.45 outranks 0.36)", got.ID)
+	}
+}
+
+func TestUsageAwareSelectorPick_MaxWeightUsesEligiblePool(t *testing.T) {
+	t.Parallel()
+
+	selector := &UsageAwareSelector{}
+	ctx := cliproxyexecutor.WithPreferUpstreamWebsocket(t.Context())
+	auths := []*Auth{
+		{ID: "cool", Provider: "codex", Attributes: map[string]string{AttributeWeight: "10"}, RateLimits: map[string]any{"primary_used_percent": 20}},
+		{ID: "warm", Provider: "codex", Attributes: map[string]string{AttributeWeight: "10"}, RateLimits: map[string]any{"primary_used_percent": 50}},
+		{ID: "lower-priority", Provider: "codex", Attributes: map[string]string{AttributeWeight: "500", "priority": "-1"}},
+		{ID: "http-only", Provider: "codex", Attributes: map[string]string{AttributeWeight: "500", "websockets": "false"}},
+		{ID: "disabled", Provider: "codex", Attributes: map[string]string{AttributeWeight: "500"}, Disabled: true},
+	}
+	for range 50 {
+		got, err := selector.Pick(ctx, "codex", "", cliproxyexecutor.Options{}, auths)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.ID != "cool" {
+			t.Fatalf("Pick() = %q, want cool to retain its higher usage tier", got.ID)
+		}
 	}
 }
 
@@ -277,10 +300,10 @@ func TestUsageAwareSelectorPick_TiedScoresSplitEvenly(t *testing.T) {
 			{ID: "a", Provider: "claude", RateLimits: map[string]any{"7d_utilization": 40}},
 		})
 	})
-	t.Run("different weights both capped", func(t *testing.T) {
+	t.Run("equal scores after max scaling", func(t *testing.T) {
 		assertUsageAwareEvenSplit(t, []*Auth{
 			{ID: "b", Provider: "claude", RateLimits: map[string]any{"7d_utilization": 40}, Attributes: map[string]string{AttributeWeight: "2"}},
-			{ID: "a", Provider: "claude", RateLimits: map[string]any{"7d_utilization": 70}, Attributes: map[string]string{AttributeWeight: "5"}},
+			{ID: "a", Provider: "claude", RateLimits: map[string]any{"7d_utilization": 70}, Attributes: map[string]string{AttributeWeight: "4"}},
 		})
 	})
 }
