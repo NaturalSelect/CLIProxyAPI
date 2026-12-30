@@ -721,7 +721,7 @@ func (m *Manager) buildCodexContinuityCandidates(
 	if _, ok := m.executorLocked("codex"); !ok {
 		return nil
 	}
-	weightedSelection := UnwrapWeightedRoundRobinSelector(m.selector) != nil
+	excludeZeroWeight := selectorExcludesZeroWeight(m.selector)
 
 	out := make([]pluginapi.SchedulerContinuityCandidate, 0, len(m.auths))
 	for _, candidate := range m.auths {
@@ -742,7 +742,7 @@ func (m *Manager) buildCodexContinuityCandidates(
 		if !eligibility.allows(candidate, model) {
 			continue
 		}
-		if weightedSelection && authWeight(candidate) <= 0 {
+		if excludeZeroWeight && authWeight(candidate) <= 0 {
 			continue
 		}
 		if applyRetryRoundExclusions && !RequestRetryRoundAllowed(candidate, retryRound, defaultRequestRetry) {

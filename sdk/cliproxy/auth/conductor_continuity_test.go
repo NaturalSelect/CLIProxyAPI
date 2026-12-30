@@ -1005,16 +1005,23 @@ func TestCodexContinuityScopeAndAuthorityBoundaries(t *testing.T) {
 	})
 
 	t.Run("weighted selector excludes zero-weight candidates from continuity", func(t *testing.T) {
-		for _, withAffinity := range []bool{false, true} {
-			name := "bare_weighted"
-			var selector Selector = &WeightedRoundRobinSelector{}
-			if withAffinity {
-				name = "affinity_weighted"
-				affinity := NewSessionAffinitySelector(selector)
-				t.Cleanup(affinity.Stop)
-				selector = affinity
-			}
-			t.Run(name, func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			selector Selector
+			affinity bool
+		}{
+			{"bare_weighted", &WeightedRoundRobinSelector{}, false},
+			{"affinity_weighted", &WeightedRoundRobinSelector{}, true},
+			{"bare_usage_aware", &UsageAwareSelector{}, false},
+			{"affinity_usage_aware", &UsageAwareSelector{}, true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				selector := tc.selector
+				if tc.affinity {
+					affinity := NewSessionAffinitySelector(selector)
+					t.Cleanup(affinity.Stop)
+					selector = affinity
+				}
 				clock := newFakeContinuityClock(time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC))
 				manager := NewManager(nil, selector, nil)
 				manager.SetContinuityClockForTest(clock)

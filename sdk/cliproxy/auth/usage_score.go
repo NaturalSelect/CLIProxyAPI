@@ -5,13 +5,10 @@ import (
 	"time"
 )
 
-// defaultUsageAwareScore is assigned to credentials with no known usage/rate-limit
-// snapshot (any provider other than Claude, Codex, or Antigravity, or one whose
-// snapshot hasn't been probed yet), so they are neither favored nor starved
-// relative to credentials with real headroom data.
+// NOTE: Credentials without a matching usage window start at a neutral score before weighting.
 const defaultUsageAwareScore = 0.5
 
-// NOTE: Remaining quota alone caps below 1 so an untouched window can never tie a window resetting within a day.
+// NOTE: Before weighting, an untouched window ranks below a window resetting within a day.
 const maxHeadroomScore = 0.9
 
 // usageWindow is a normalized utilization/reset pair extracted from a credential's
@@ -22,25 +19,16 @@ type usageWindow struct {
 	resetAt     string
 }
 
-// usageAwareScore scores auth in [0, 1] from its most recent rate-limit snapshot:
-// higher means more headroom and is safer to route to. When a credential exposes
-// several windows (e.g. Claude's 7d and 7d_oi limits), the most constrained window
-// wins, since that is the one actually gating the credential's availability.
-// Credentials with no snapshot get a neutral defaultUsageAwareScore.
-// NOTE: model picks which Antigravity quota group is scored; other providers ignore it.
+// NOTE: The most constrained window gates the credential. Tiering and the draw share the same capped score.
 func usageAwareScore(auth *Auth, model string, now time.Time) float64 {
-	windows := usageWindowsForAuth(auth, model)
-	if len(windows) == 0 {
-		return defaultUsageAwareScore
-	}
-	worst := -1.0
-	for _, window := range windows {
+	base := defaultUsageAwareScore
+	for i, window := range usageWindowsForAuth(auth, model) {
 		score := usageWindowScore(window.utilization, window.resetAt, now)
-		if worst < 0 || score < worst {
-			worst = score
+		if i == 0 || score < base {
+			base = score
 		}
 	}
-	return worst
+	return math.Min(1, base*float64(authWeight(auth)))
 }
 
 // usageWindowsForAuth extracts every known utilization window for auth's provider

@@ -272,6 +272,36 @@ func TestUsageWindowScore_DominanceMatrix(t *testing.T) {
 	t.Log(b.String())
 }
 
+func TestUsageAwareScore_CredentialWeight(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	measured := map[string]any{"7d_utilization": 50}
+	for _, tc := range []struct {
+		name       string
+		limits     map[string]any
+		attributes map[string]string
+		metadata   map[string]any
+		want       float64
+	}{
+		{name: "default", limits: measured, want: 0.45},
+		{name: "explicit one", limits: measured, attributes: map[string]string{AttributeWeight: "1"}, want: 0.45},
+		{name: "metadata", limits: measured, metadata: map[string]any{AttributeWeight: 2}, want: 0.90},
+		{name: "attribute takes precedence", limits: measured, attributes: map[string]string{AttributeWeight: "2"}, metadata: map[string]any{AttributeWeight: 3}, want: 0.90},
+		{name: "worst window", limits: map[string]any{"7d_utilization": 20, "7d_oi_utilization": 80}, attributes: map[string]string{AttributeWeight: "2"}, want: 0.36},
+		{name: "unmeasured", attributes: map[string]string{AttributeWeight: "2"}, want: 1},
+		{name: "capped", limits: measured, attributes: map[string]string{AttributeWeight: "3"}, want: 1},
+		{name: "exhausted", limits: map[string]any{"7d_utilization": 100}, attributes: map[string]string{AttributeWeight: "1000000"}, want: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			auth := &Auth{Provider: "claude", RateLimits: tc.limits, Attributes: tc.attributes, Metadata: tc.metadata}
+			if got := usageAwareScore(auth, "", now); !floatsClose(got, tc.want, 1e-9) {
+				t.Fatalf("usageAwareScore() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestUsageAwareScore_NoData_ReturnsFallback(t *testing.T) {
 	t.Parallel()
 

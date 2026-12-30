@@ -303,9 +303,6 @@ func TestExecute429LeavesOrdinary429UnchangedWhenCandidateAvailable(t *testing.T
 }
 
 func TestExecuteLastCredential429IgnoresZeroWeightCandidateUnderWeightedSelector(t *testing.T) {
-	active := newIssue7521Auth("7521-weight-active")
-	drained := newIssue7521Auth("7521-weight-zero")
-	drained.Attributes["weight"] = "0"
 	hint := 70 * time.Minute
 
 	exec := &customStreamMockExecutor{
@@ -318,11 +315,25 @@ func TestExecuteLastCredential429IgnoresZeroWeightCandidateUnderWeightedSelector
 			},
 		},
 	}
-	selector := NewSessionAffinitySelector(&WeightedRoundRobinSelector{})
-	manager := newIssue7521Manager(t, selector, exec, active, drained)
+	for _, tc := range []struct {
+		name     string
+		fallback Selector
+	}{
+		{"weighted-round-robin", &WeightedRoundRobinSelector{}},
+		{"usage-aware", &UsageAwareSelector{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			active := newIssue7521Auth("7521-weight-active")
+			drained := newIssue7521Auth("7521-weight-zero")
+			drained.Attributes[AttributeWeight] = "0"
+			selector := NewSessionAffinitySelector(tc.fallback)
+			t.Cleanup(selector.Stop)
+			manager := newIssue7521Manager(t, selector, exec, active, drained)
 
-	_, errExec := manager.Execute(context.Background(), []string{"claude"}, cliproxyexecutor.Request{Model: issue7521PoolModel}, cliproxyexecutor.Options{})
-	assertIssue7521PoolCooldownError(t, errExec, "active credential exhausted", hint)
+			_, errExec := manager.Execute(t.Context(), []string{"claude"}, cliproxyexecutor.Request{Model: issue7521PoolModel}, cliproxyexecutor.Options{})
+			assertIssue7521PoolCooldownError(t, errExec, "active credential exhausted", hint)
+		})
+	}
 }
 
 func TestAnnotatePoolCooldownSelectionFallbackAndUnblockedGuard(t *testing.T) {

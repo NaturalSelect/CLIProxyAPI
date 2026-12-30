@@ -1205,8 +1205,8 @@ type ClaudeKey struct {
 	// Higher values are preferred; defaults to 0.
 	Priority int `yaml:"priority,omitempty" json:"priority,omitempty"`
 
-	// Weight controls proportional selection under weighted-round-robin.
-	// An omitted value defaults to 1; non-positive values exclude this credential; maximum 1,000,000.
+	// NOTE: Weight sets the weighted-round-robin share or multiplies the usage-aware score, capped at 1.
+	// Both strategies exclude non-positive weights. Default 1, maximum 1,000,000.
 	Weight *int `yaml:"weight,omitempty" json:"weight,omitempty"`
 
 	// Prefix optionally namespaces models for this credential (e.g., "teamA/claude-sonnet-4").
@@ -1333,8 +1333,8 @@ type CodexKey struct {
 	// Higher values are preferred; defaults to 0.
 	Priority int `yaml:"priority,omitempty" json:"priority,omitempty"`
 
-	// Weight controls proportional selection under weighted-round-robin.
-	// An omitted value defaults to 1; non-positive values exclude this credential; maximum 1,000,000.
+	// NOTE: Weight sets the weighted-round-robin share or multiplies the usage-aware score, capped at 1.
+	// Both strategies exclude non-positive weights. Default 1, maximum 1,000,000.
 	Weight *int `yaml:"weight,omitempty" json:"weight,omitempty"`
 
 	// Prefix optionally namespaces models for this credential (e.g., "teamA/gpt-5-codex").
@@ -1468,8 +1468,8 @@ type GeminiKey struct {
 	// Higher values are preferred; defaults to 0.
 	Priority int `yaml:"priority,omitempty" json:"priority,omitempty"`
 
-	// Weight controls proportional selection under weighted-round-robin.
-	// An omitted value defaults to 1; non-positive values exclude this credential; maximum 1,000,000.
+	// NOTE: Weight sets the weighted-round-robin share or multiplies the usage-aware score, capped at 1.
+	// Both strategies exclude non-positive weights. Default 1, maximum 1,000,000.
 	Weight *int `yaml:"weight,omitempty" json:"weight,omitempty"`
 
 	// Prefix optionally namespaces models for this credential (e.g., "teamA/gemini-3-pro-preview").
@@ -1623,8 +1623,8 @@ type OpenAICompatibilityAPIKey struct {
 	// AccountID optionally overrides the provider-level logical account identifier for this key.
 	AccountID string `yaml:"account-id,omitempty" json:"account-id,omitempty"`
 
-	// Weight controls proportional selection under weighted-round-robin.
-	// An omitted value defaults to 1; non-positive values exclude this credential; maximum 1,000,000.
+	// NOTE: Weight sets the weighted-round-robin share or multiplies the usage-aware score, capped at 1.
+	// Both strategies exclude non-positive weights. Default 1, maximum 1,000,000.
 	Weight *int `yaml:"weight,omitempty" json:"weight,omitempty"`
 
 	// ProxyURL overrides the global proxy setting for this API key if provided.

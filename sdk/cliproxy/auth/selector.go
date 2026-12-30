@@ -1112,6 +1112,13 @@ func (s *RoundRobinSelector) ensureRotationKey(key string, limit int) {
 	}
 }
 
+func filterAuthsByWeight(selector Selector, auths []*Auth) []*Auth {
+	if selectorExcludesZeroWeight(selector) {
+		return positiveWeightAuths(auths)
+	}
+	return auths
+}
+
 func positiveWeightAuths(auths []*Auth) []*Auth {
 	weightedCandidates := make([]*Auth, 0, len(auths))
 	for _, auth := range auths {
@@ -1240,11 +1247,8 @@ func (s *FillFirstSelector) Pick(ctx context.Context, provider, model string, op
 	return available[0], nil
 }
 
-// UsageAwareSelector draws a credential with probability proportional to its usage
-// headroom, scored from each candidate's cached rate-limit snapshot (remaining
-// quota and window reset time; see usage_score.go). Credentials with no snapshot
-// receive a neutral score so they are neither favored nor starved relative to
-// credentials with real usage data.
+// NOTE: UsageAwareSelector multiplies usage scores by credential weight before tiering.
+// Scores capped at 1 compete equally, regardless of the original weights.
 type UsageAwareSelector struct{}
 
 // Pick draws one available auth using Ceph CRUSH's "straw2" algorithm: every
@@ -1270,7 +1274,7 @@ type UsageAwareSelector struct{}
 func (s *UsageAwareSelector) Pick(ctx context.Context, provider, model string, opts cliproxyexecutor.Options, auths []*Auth) (*Auth, error) {
 	_ = opts
 	now := time.Now()
-	available, err := getAvailableAuths(auths, provider, model, now)
+	available, err := getAvailableAuths(positiveWeightAuths(auths), provider, model, now)
 	if err != nil {
 		return nil, err
 	}
@@ -2091,10 +2095,7 @@ func (s *SessionAffinitySelector) Pick(ctx context.Context, provider, model stri
 	entry := selectorLogEntry(ctx)
 	if isCountTokensOperationMetadata(opts.Metadata) {
 		now := time.Now()
-		availabilityCandidates := auths
-		if _, weighted := s.fallback.(*WeightedRoundRobinSelector); weighted {
-			availabilityCandidates = positiveWeightAuths(auths)
-		}
+		availabilityCandidates := filterAuthsByWeight(s, auths)
 		fallbackAuths, errAvailable := getSelectorAvailableAuths(ctx, availabilityCandidates, provider, model, now)
 		if errAvailable != nil {
 			return nil, errAvailable
@@ -2163,10 +2164,7 @@ func (s *SessionAffinitySelector) Pick(ctx context.Context, provider, model stri
 		}
 	}
 	now := s.now()
-	availabilityCandidates := auths
-	if _, weighted := s.fallback.(*WeightedRoundRobinSelector); weighted {
-		availabilityCandidates = positiveWeightAuths(auths)
-	}
+	availabilityCandidates := filterAuthsByWeight(s, auths)
 	if primaryID == "" {
 		if isKeepalive {
 			entry.Debugf("session-affinity: keepalive has no session ID, refusing unbound routing | provider=%s model=%s", provider, model)
@@ -2759,10 +2757,8 @@ func (s *SessionAffinitySelector) Pick(ctx context.Context, provider, model stri
 			return nil
 		}
 		freshAvailable, freshAvailability, freshTransient, errRefresh := liveEval.refreshCandidates(checkNow)
-		if _, weighted := s.fallback.(*WeightedRoundRobinSelector); weighted {
-			freshAvailability = positiveWeightAuths(freshAvailability)
-			freshAvailable = positiveWeightAuths(freshAvailable)
-		}
+		freshAvailability = filterAuthsByWeight(s, freshAvailability)
+		freshAvailable = filterAuthsByWeight(s, freshAvailable)
 		availabilityCandidates = freshAvailability
 		auths = freshAvailability
 		agProviders, isAG = antigravityAffinityProviders(provider, availabilityCandidates)
@@ -3286,10 +3282,7 @@ func (s *SessionAffinitySelector) pickLCP(ctx context.Context, provider, model s
 		opts.Metadata[cliproxyexecutor.LCPEnvironmentDigestMetadataKey] = envDigest
 	}
 
-	availabilityCandidates := auths
-	if _, weighted := s.fallback.(*WeightedRoundRobinSelector); weighted {
-		availabilityCandidates = positiveWeightAuths(auths)
-	}
+	availabilityCandidates := filterAuthsByWeight(s, auths)
 	now := time.Now()
 	available, errAvailable := getSelectorAvailableAuthsAcrossPriorities(ctx, availabilityCandidates, provider, model, now)
 	if errAvailable != nil && !s.rebindNeverForModel(model) && !isKeepalive {

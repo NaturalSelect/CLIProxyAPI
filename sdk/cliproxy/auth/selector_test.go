@@ -160,6 +160,85 @@ func TestUsageAwareSelectorPick_HigherTierAlwaysWinsOverLowerTier(t *testing.T) 
 	}
 }
 
+func TestManagerSelectAuth_WeightAndPriority(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		selector Selector
+		want     string
+	}{
+		{"usage-aware", &UsageAwareSelector{}, "weighted"},
+		{"round-robin", &RoundRobinSelector{}, "zero"},
+		{"fill-first", &FillFirstSelector{}, "zero"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manager := NewManager(nil, tc.selector, nil)
+			manager.RegisterExecutor(schedulerTestExecutor{provider: "claude"})
+			for _, auth := range []*Auth{
+				{ID: "zero", Attributes: map[string]string{"priority": "3", AttributeWeight: "0"}},
+				{ID: "cool", Attributes: map[string]string{"priority": "2"}, RateLimits: map[string]any{"7d_utilization": 20}},
+				{ID: "weighted", Attributes: map[string]string{"priority": "2", AttributeWeight: "2"}, RateLimits: map[string]any{"7d_utilization": 50}},
+				{ID: "heavy", Attributes: map[string]string{"priority": "1", AttributeWeight: "10"}},
+			} {
+				auth.Provider, auth.Status = "claude", StatusActive
+				if _, err := manager.Register(WithSkipPersist(t.Context()), auth); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := manager.SelectAuth(t.Context(), "claude", "", cliproxyexecutor.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.ID != tc.want {
+				t.Fatalf("SelectAuth() = %q, want %q", got.ID, tc.want)
+			}
+		})
+	}
+}
+
+func TestUsageAwareSelectorPick_ExcludesInvalidAndNonPositiveWeights(t *testing.T) {
+	t.Parallel()
+
+	selector := &UsageAwareSelector{}
+	excluded := []*Auth{
+		{ID: "zero", Provider: "codex", Attributes: map[string]string{AttributeWeight: "0", "priority": "10"}},
+		{ID: "negative", Provider: "codex", Metadata: map[string]any{AttributeWeight: -1}},
+		{ID: "invalid", Provider: "codex", Attributes: map[string]string{AttributeWeight: "invalid"}},
+	}
+	ctx := cliproxyexecutor.WithPreferUpstreamWebsocket(t.Context())
+	got, err := selector.Pick(ctx, "codex", "", cliproxyexecutor.Options{}, excluded)
+	var authErr *Error
+	if got != nil || !errors.As(err, &authErr) || authErr.Code != "auth_not_found" {
+		t.Fatalf("Pick() = %v, %v, want no auth candidates", got, err)
+	}
+
+	eligible := &Auth{
+		ID: "exhausted", Provider: "codex",
+		Attributes: map[string]string{"websockets": "false"},
+		RateLimits: map[string]any{"primary_used_percent": 100},
+	}
+	got, err = selector.Pick(ctx, "codex", "", cliproxyexecutor.Options{}, append(excluded, eligible))
+	if err != nil || got != eligible {
+		t.Fatalf("Pick() = %v, %v, want the positive-weight credential even at zero usage score", got, err)
+	}
+}
+
+func TestUsageAwareSelectorPick_WeightsBeforeTiering(t *testing.T) {
+	t.Parallel()
+
+	selector := &UsageAwareSelector{}
+	auths := []*Auth{
+		{ID: "cool", Provider: "claude", RateLimits: map[string]any{"7d_utilization": 20}},
+		{ID: "weighted", Provider: "claude", RateLimits: map[string]any{"7d_utilization": 50}, Attributes: map[string]string{AttributeWeight: "2"}},
+	}
+	got, err := selector.Pick(context.Background(), "claude", "", cliproxyexecutor.Options{}, auths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != "weighted" {
+		t.Fatalf("Pick() = %q, want weighted (0.45 * 2 outranks 0.72)", got.ID)
+	}
+}
+
 func TestUsageAwareSelectorPick_ProportionalWithinSameTier(t *testing.T) {
 	t.Parallel()
 
@@ -192,12 +271,23 @@ func TestUsageAwareSelectorPick_ProportionalWithinSameTier(t *testing.T) {
 func TestUsageAwareSelectorPick_TiedScoresSplitEvenly(t *testing.T) {
 	t.Parallel()
 
-	selector := &UsageAwareSelector{}
-	auths := []*Auth{
-		{ID: "b", Provider: "claude", RateLimits: map[string]any{"7d_utilization": 40}},
-		{ID: "a", Provider: "claude", RateLimits: map[string]any{"7d_utilization": 40}},
-	}
+	t.Run("same usage", func(t *testing.T) {
+		assertUsageAwareEvenSplit(t, []*Auth{
+			{ID: "b", Provider: "claude", RateLimits: map[string]any{"7d_utilization": 40}},
+			{ID: "a", Provider: "claude", RateLimits: map[string]any{"7d_utilization": 40}},
+		})
+	})
+	t.Run("different weights both capped", func(t *testing.T) {
+		assertUsageAwareEvenSplit(t, []*Auth{
+			{ID: "b", Provider: "claude", RateLimits: map[string]any{"7d_utilization": 40}, Attributes: map[string]string{AttributeWeight: "2"}},
+			{ID: "a", Provider: "claude", RateLimits: map[string]any{"7d_utilization": 70}, Attributes: map[string]string{AttributeWeight: "5"}},
+		})
+	})
+}
 
+func assertUsageAwareEvenSplit(t *testing.T, auths []*Auth) {
+	t.Helper()
+	selector := &UsageAwareSelector{}
 	counts := make(map[string]int)
 	const trials = 4000
 	for index := 0; index < trials; index++ {
@@ -207,11 +297,9 @@ func TestUsageAwareSelectorPick_TiedScoresSplitEvenly(t *testing.T) {
 		}
 		counts[got.ID]++
 	}
-	// Equal scores mean equal straw2 weight, so neither ID is favored the way a
-	// deterministic tiebreak would: each should win close to half the draws.
-	for _, id := range []string{"a", "b"} {
-		if counts[id] < trials*2/5 || counts[id] > trials*3/5 {
-			t.Fatalf("Pick() counts = %#v, want %q near %d/%d", counts, id, trials/2, trials)
+	for _, auth := range auths {
+		if counts[auth.ID] < trials*2/5 || counts[auth.ID] > trials*3/5 {
+			t.Fatalf("Pick() counts = %#v, want %q near %d/%d", counts, auth.ID, trials/2, trials)
 		}
 	}
 }
@@ -1270,38 +1358,32 @@ func TestSessionAffinitySelector_ThinkingSuffixVariantsPreserveBindingAndRelease
 func TestSessionAffinitySelector_WeightedBindingRebindsAfterWeightBecomesZero(t *testing.T) {
 	t.Parallel()
 
-	selector := NewSessionAffinitySelector(&WeightedRoundRobinSelector{})
-	defer selector.Stop()
+	for _, fallback := range []Selector{&WeightedRoundRobinSelector{}, &UsageAwareSelector{}} {
+		t.Run(fmt.Sprintf("%T", fallback), func(t *testing.T) {
+			selector := NewSessionAffinitySelector(fallback)
+			t.Cleanup(selector.Stop)
 
-	authA := &Auth{ID: "auth-a", Attributes: map[string]string{AttributeWeight: "1"}}
-	authB := &Auth{ID: "auth-b", Attributes: map[string]string{AttributeWeight: "1"}}
-	auths := []*Auth{authA, authB}
-	opts := cliproxyexecutor.Options{OriginalRequest: []byte(`{"metadata":{"user_id":"user_xxx_account__session_weight-change"}}`)}
+			authA := &Auth{ID: "auth-a", Attributes: map[string]string{AttributeWeight: "2"}}
+			authB := &Auth{ID: "auth-b", Attributes: map[string]string{AttributeWeight: "1"}}
+			auths := []*Auth{authA, authB}
+			opts := cliproxyexecutor.Options{OriginalRequest: []byte(`{"metadata":{"user_id":"user_xxx_account__session_weight-change"}}`)}
 
-	first, errFirst := selector.Pick(context.Background(), "claude", "claude-3", opts, auths)
-	if errFirst != nil {
-		t.Fatalf("first Pick() error = %v", errFirst)
-	}
-	if first.ID != authA.ID {
-		t.Fatalf("first Pick() auth.ID = %q, want %q", first.ID, authA.ID)
-	}
-
-	authA.Attributes[AttributeWeight] = "0"
-	second, errSecond := selector.Pick(context.Background(), "claude", "claude-3", opts, auths)
-	if errSecond != nil {
-		t.Fatalf("Pick() after weight update error = %v", errSecond)
-	}
-	if second.ID != authB.ID {
-		t.Fatalf("Pick() after weight update auth.ID = %q, want %q", second.ID, authB.ID)
-	}
-
-	authA.Attributes[AttributeWeight] = "10"
-	third, errThird := selector.Pick(context.Background(), "claude", "claude-3", opts, auths)
-	if errThird != nil {
-		t.Fatalf("Pick() after rebind error = %v", errThird)
-	}
-	if third.ID != authB.ID {
-		t.Fatalf("Pick() after rebind auth.ID = %q, want sticky auth %q", third.ID, authB.ID)
+			assertPick := func(wantID string) {
+				t.Helper()
+				got, err := selector.Pick(t.Context(), "claude", "claude-3", opts, auths)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got.ID != wantID {
+					t.Fatalf("Pick() = %q, want %q", got.ID, wantID)
+				}
+			}
+			assertPick(authA.ID)
+			authA.Attributes[AttributeWeight] = "0"
+			assertPick(authB.ID)
+			authA.Attributes[AttributeWeight] = "10"
+			assertPick(authB.ID)
+		})
 	}
 }
 

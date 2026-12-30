@@ -1185,11 +1185,8 @@ func (m *Manager) availableAuthsForRouteModelForRequest(ctx context.Context, aut
 // or scheduler additionally receives lower priority tiers.
 func (m *Manager) availableAuthsForSelector(ctx context.Context, selector Selector, auths []*Auth, provider, routeModel string, now time.Time, schedulerAcross bool, clientHeaders ...http.Header) (priorityAuths, selectorAuths []*Auth, err error) {
 	_, sessionAffinity := selector.(*SessionAffinitySelector)
-	if UnwrapWeightedRoundRobinSelector(selector) != nil {
-		// Exclude zero-weight credentials before priority selection, just as the
-		// scheduler predicate does, including when only a lower tier has weight.
-		auths = positiveWeightAuths(auths)
-	}
+	// NOTE: A zero-weight priority tier must not hide lower tiers with eligible credentials.
+	auths = filterAuthsByWeight(selector, auths)
 
 	if !sessionAffinity && !schedulerAcross {
 		priorityAuths, err = m.availableAuthsForRouteModelForRequest(ctx, auths, provider, routeModel, now, false, clientHeaders...)
@@ -1247,9 +1244,7 @@ func (m *Manager) transientlyUnavailableSessionAffinityAuthIDs(ctx context.Conte
 	if !ok || affinity == nil || (!affinity.rebindOnQuotaOnly && !affinity.rebindNeverForModel(routeModel)) || len(affinityCandidates) == 0 {
 		return nil
 	}
-	if _, weighted := affinity.fallback.(*WeightedRoundRobinSelector); weighted {
-		affinityCandidates = positiveWeightAuths(affinityCandidates)
-	}
+	affinityCandidates = filterAuthsByWeight(selector, affinityCandidates)
 	cfg := m.runtimeConfigSnapshot()
 	var authIDs map[string]struct{}
 	for _, candidate := range affinityCandidates {
@@ -3684,14 +3679,15 @@ func authCoolingSummary(auth *Auth, model string, next time.Time, now time.Time)
 }
 
 func selectorExcludesZeroWeight(selector Selector) bool {
-	if _, weighted := selector.(*WeightedRoundRobinSelector); weighted {
-		return true
-	}
 	if affinity, ok := selector.(*SessionAffinitySelector); ok && affinity != nil {
-		_, weighted := affinity.fallback.(*WeightedRoundRobinSelector)
-		return weighted
+		selector = affinity.fallback
 	}
-	return false
+	switch selector.(type) {
+	case *WeightedRoundRobinSelector, *UsageAwareSelector:
+		return true
+	default:
+		return false
+	}
 }
 
 type routeProvidersContextKey struct{}
