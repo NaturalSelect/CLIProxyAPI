@@ -23,6 +23,9 @@ func TestCodexExecutorRefreshDiskRotationWithoutLastRefreshRefreshesInsideWindow
 	idToken := makeTestCodexRefreshJWT("plus", "acc-issue9385")
 	var refreshCalls int
 	http.DefaultTransport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodHead {
+			return &http.Response{StatusCode: http.StatusMethodNotAllowed, Body: http.NoBody, Request: req}, nil
+		}
 		refreshCalls++
 		payload, errMarshal := json.Marshal(map[string]any{
 			"access_token":  "upstream-refreshed-at",
@@ -223,6 +226,9 @@ func TestCodexExecutorRefreshDiskRotationReplacesCompleteOuterSnapshotWithoutMix
 		idToken := makeTestCodexRefreshJWT("plus", "acc-issue9385-rt-only")
 		var seenRefreshToken string
 		http.DefaultTransport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+			if req.Method == http.MethodHead {
+				return &http.Response{StatusCode: http.StatusMethodNotAllowed, Body: http.NoBody, Request: req}, nil
+			}
 			bodyBytes, errRead := io.ReadAll(req.Body)
 			if errRead != nil {
 				return nil, errRead

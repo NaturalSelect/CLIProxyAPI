@@ -130,6 +130,7 @@ func TestIssue9403_PairedTerminalErrorRecordedAfterPostErrorCancel(t *testing.T)
 			model,
 			model,
 			nil,
+			time.Time{},
 			nil,
 			remaining,
 			OAuthModelAliasResult{},
