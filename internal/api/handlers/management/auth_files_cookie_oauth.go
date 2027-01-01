@@ -12,6 +12,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/claude"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	sdkAuth "github.com/router-for-me/CLIProxyAPI/v8/sdk/auth"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	log "github.com/sirupsen/logrus"
 )
@@ -126,34 +127,24 @@ func (h *Handler) CookieAuthV8(c *gin.Context) {
 	verifyAfterLogin := req.Verify != nil && *req.Verify
 	verifyModel := strings.TrimSpace(req.VerifyModel)
 
-	var target oauthRecoveryTarget
-	hasTarget := false
-	if targetName != "" || targetAuthIndex != "" {
+	var target sdkAuth.OAuthReauthorizationTarget
+	hasTarget := targetName != "" || targetAuthIndex != ""
+	if hasTarget {
 		targetAuth, okTarget := h.lookupAuthFile(targetName, targetAuthIndex)
 		if !okTarget || targetAuth == nil {
 			c.JSON(http.StatusNotFound, gin.H{"error": "auth file not found"})
 			return
 		}
-		if !h.oauthTargetAuthMatches(targetAuth, "claude") {
+		var errTarget error
+		target, errTarget = sdkAuth.PrepareOAuthReauthorization(targetAuth, sdkAuth.OAuthFileCompatibility)
+		if errTarget != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid target credential"})
+			return
+		}
+		if !h.oauthTargetAuthMatches(target.Provider, oauthTargetPortals(targetAuth), "claude") {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "provider does not match target credential"})
 			return
 		}
-		targetEmail, targetAccountID := authIdentityEmailAndAccountID(targetAuth)
-		targetOrgID := authIdentityOrganizationID(targetAuth)
-		targetFileName := firstNonEmpty(strings.TrimSpace(targetAuth.FileName), targetAuth.ID)
-		targetPath := strings.TrimSpace(targetAuth.Attributes[coreauth.AttributePath])
-		target = oauthRecoveryTarget{
-			AuthID:           targetAuth.ID,
-			FileName:         targetFileName,
-			Path:             targetPath,
-			Provider:         "claude",
-			Email:            targetEmail,
-			AccountID:        targetAccountID,
-			OrganizationID:   targetOrgID,
-			VerifyAfterLogin: verifyAfterLogin,
-			VerifyModel:      verifyModel,
-		}
-		hasTarget = true
 	}
 
 	ctx := PopulateAuthContext(c.Request.Context(), c)
@@ -210,7 +201,7 @@ func (h *Handler) CookieAuthV8(c *gin.Context) {
 		Metadata: metadata,
 	}
 	if hasTarget {
-		if !applyOAuthRecoveryTargetToRecord(target, record) {
+		if errApply := target.Apply(record, h.oauthTargetProviderMatches); errApply != nil {
 			c.JSON(http.StatusConflict, gin.H{"error": "authenticated account does not match target credential"})
 			return
 		}

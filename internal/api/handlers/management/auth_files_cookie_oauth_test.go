@@ -199,7 +199,48 @@ func TestCookieAuthV8_ValidationAndUpstreamError(t *testing.T) {
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("expected 502, got %d: %s", rec.Code, rec.Body.String())
 	}
+}
 
-	// Ensure coreauth import stays used if needed by targeted test extensions.
-	_ = coreauth.Auth{}
+func TestCookieAuthV8ReauthorizationRequiresMatchingOrganization(t *testing.T) {
+	dir := t.TempDir()
+	manager := coreauth.NewManager(nil, nil, nil)
+	h := NewHandler(&config.Config{AuthDir: dir}, "", manager)
+	const name = "custom.json"
+	target := &coreauth.Auth{
+		ID:       name,
+		FileName: name,
+		Provider: "claude",
+		Metadata: map[string]any{"account_uuid": "account", "organization_uuid": "original"},
+	}
+	if _, err := manager.Register(t.Context(), target); err != nil {
+		t.Fatal(err)
+	}
+
+	org := "different"
+	origFactory := newClaudeCookieOAuthService
+	t.Cleanup(func() { newClaudeCookieOAuthService = origFactory })
+	newClaudeCookieOAuthService = func(*config.Config, string) claudeCookieOAuthService {
+		return &stubClaudeCookieOAuthService{
+			authorizeFunc: func(context.Context, string, claude.CookieAuthOptions) (*claude.ClaudeAuthBundle, string, error) {
+				return &claude.ClaudeAuthBundle{TokenData: claude.ClaudeTokenData{
+					Email: "test@example.com", AccountUUID: "account", OrganizationUUID: org,
+				}}, claude.ClaudeOAuthScope, nil
+			},
+		}
+	}
+	const body = `{"name":"custom.json","session_key":"test"}`
+	if rec := performCookieAuthRequest(h, body); rec.Code != http.StatusConflict {
+		t.Fatalf("different organization: got %d, want 409", rec.Code)
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+		t.Fatalf("rejected login changed credential directory: %v, %v", files, err)
+	}
+
+	org = "original"
+	if rec := performCookieAuthRequest(h, body); rec.Code != http.StatusOK {
+		t.Fatalf("matching organization: got %d, want 200", rec.Code)
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 1 || files[0].Name() != name {
+		t.Fatalf("expected only the target file: %v, %v", files, err)
+	}
 }
