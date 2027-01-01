@@ -2,12 +2,12 @@ package management
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/MoeForge/moego/json"
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/copilot"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -321,7 +321,7 @@ func listAuthFileUsage(t *testing.T, manager *coreauth.Manager) []map[string]any
 	h := &Handler{authManager: manager}
 	rec := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(rec)
-	ctx.Request = httptest.NewRequest(http.MethodGet, "/v0/management/auth-files/usage", nil)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/v8/management/credentials/usage", nil)
 	h.ListAuthFileUsage(ctx)
 
 	if rec.Code != http.StatusOK {

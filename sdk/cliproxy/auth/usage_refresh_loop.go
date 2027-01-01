@@ -478,7 +478,7 @@ func readProbeResponse(resp *http.Response) ([]byte, bool) {
 // buildUsageProbeRequest constructs a minimal native-format request for the
 // auth's provider, using only a provider-specific low-cost probe model from
 // the models currently registered for this auth (see internal/registry, the
-// same source GET /v0/management/auth-files/models reads from). It reports
+// same source GET /v8/management/credentials/models reads from). It reports
 // ok=false when no safe probe model is registered, in which case the caller
 // skips the probe rather than falling back to an arbitrary business model.
 //

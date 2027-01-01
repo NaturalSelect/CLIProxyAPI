@@ -220,7 +220,7 @@ const sessionMonitorHTML = `<!doctype html>
       if (provider) params.set("provider", provider);
       if (model) params.set("model", model);
       if (idem) params.set("idempotency_key", idem);
-      const url = base + "/v0/management/routing/insights?" + params.toString();
+      const url = base + "/v8/management/routing/insights?" + params.toString();
       statusEl.className = "muted";
       statusEl.textContent = "加载中...";
       try {
@@ -696,7 +696,7 @@ const hashMonitorHTML = `<!doctype html>
       setLoading(true);
       setStatus("加载中...", "");
       try {
-        var url = "/v0/management/routing/insights?window=5m&idempotency_key=" + Date.now();
+        var url = "/v8/management/routing/insights?window=5m&idempotency_key=" + Date.now();
         if (activeProvider) url += "&provider=" + encodeURIComponent(activeProvider);
         var headers = {};
         var token = getAuthToken();

@@ -172,6 +172,7 @@ retain the corresponding business operation's fields.
 | `/server/latest-version` | GET | Get latest release information. |
 | `/requests/api-call` | POST | Make an authenticated upstream call. |
 | `/routing/cooldown/reset` | POST | Clear credential cooldown. |
+| `/routing/insights` | GET | Inspect active sessions and load balance over `window` (default `5m`). Use `provider`, `model`, and `idempotency_key` for a balanced-hash preview. |
 | `/routing/session-affinity` | DELETE | Release session-affinity bindings for one `session_id` or one credential (`auth_index` / `name`). |
 | `/routing/model-definitions/<channel>` | GET | Get model definitions. |
 | `/observability/logs` | GET, DELETE | Read or clear application logs. |
@@ -182,7 +183,7 @@ retain the corresponding business operation's fields.
 | `/observability/usage/queue` | GET | Get queued usage events. |
 | `/credentials` | GET, POST, DELETE | List, upload, or delete credential files. |
 | `/credentials/models` | GET | Get credential models. |
-| `/credentials/usage` | GET | List cached usage snapshots by credential, with the same response as `/v0/management/auth-files/usage`. |
+| `/credentials/usage` | GET | List cached usage snapshots by credential. Replaces the retired `/v0/management/auth-files/usage`. |
 | `/credentials/download` | GET | Download a credential file. |
 | `/credentials/status` | PATCH | Change credential status. |
 | `/credentials/fields` | PATCH | Change credential fields. |
