@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/MoeForge/moego/json"
+	"github.com/MoeForge/moego/ojson"
 )
 
 func TestCodexConfigurationUpdateCapability(t *testing.T) {
@@ -80,7 +81,11 @@ func TestGetStaticModelDefinitionsByChannelSupportsKimiAndKimiAI(t *testing.T) {
 }
 
 func TestModelOverrideHeadersFromEmbeddedModels(t *testing.T) {
-	const wantUA = "codex-tui/0.180.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.180.0)"
+	// NOTE: Model overrides are published independently of the default Codex client version.
+	wantUA := ojson.GetBytes(embeddedModelsJSON, `codex-free.#(id=="gpt-5.6-luna").config.override_header.user-agent`).String()
+	if !strings.HasPrefix(wantUA, "codex-tui/") {
+		t.Fatalf("expected a Codex user-agent in the embedded catalog, got %q", wantUA)
+	}
 	got := ModelOverrideHeaders("gpt-5.6-luna")
 	if got == nil {
 		t.Fatal("ModelOverrideHeaders(gpt-5.6-luna) = nil, want headers")

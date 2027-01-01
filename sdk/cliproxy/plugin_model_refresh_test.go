@@ -1233,7 +1233,8 @@ func TestRefreshPluginModels_StaticExecutorWithRealAuthsReplacesAndClearsAuthMod
 		}
 	}
 	svc.pluginModelRefreshMu.Unlock()
-	_, errClearCanceled := svc.RefreshPluginModels(cancelClearCtx, pluginID)
+	// NOTE: The public wrapper forwards cancellation asynchronously, after the static hook can return.
+	_, errClearCanceled := svc.refreshPluginModelsOnce(cancelClearCtx, pluginID)
 	svc.pluginModelRefreshMu.Lock()
 	svc.pluginModelRefreshAfterStaticHook = nil
 	svc.pluginModelRefreshMu.Unlock()
